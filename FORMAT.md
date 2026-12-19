@@ -1,6 +1,6 @@
 # Backup file format, version 1
 
-A backup is a JSON text file:
+The file `money.moneyapp` is JSON text:
 
 | Field | Meaning |
 |---|---|

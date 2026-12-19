@@ -1,4 +1,4 @@
-// Opens a backup without either app:  node decrypt.mjs money-backup-....json > readable.json
+// Opens a backup without either app:  node decrypt.mjs money.moneyapp > readable.json
 // Needs only Node.js. The output is NOT encrypted, so delete it when you are done.
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";

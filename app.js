@@ -3,7 +3,8 @@ import * as store from "./store.js";
 
 let entries = [];
 // changes: entries changed since the last backup. tested: a backup made with this password was opened again.
-let meta = { currency: "EUR", changes: 0, lastBackup: null, key: null, tested: false, deleted: {} };
+let meta = { currency: "EUR", changes: 0, lastBackup: null, key: null, tested: false, deleted: {}, file: null };
+const FILE = "money.moneyapp"; // the same name everywhere; devices merge into it
 let view = "add", form, search = "", limit = 100, opened = null;
 
 const $ = id => document.getElementById(id);
@@ -40,25 +41,31 @@ const guard = f => async (...args) => {
 
 const data = () => ({ schema: 1, currency: meta.currency, entries, deleted: meta.deleted });
 
-async function put(entry) {
+// Changes run one after another, so a sync can never overwrite an entry saved at the same moment.
+let queue = Promise.resolve();
+const serial = f => { const run = queue.then(f); queue = run.catch(() => {}); return run; };
+
+const put = entry => serial(async () => {
   const { [entry.id]: deletedAt = "", ...deleted } = meta.deleted, before = entry.modified ?? "";
   entry = { ...entry, modified: core.stamp(deletedAt > before ? deletedAt : before) };
   const next = { ...meta, changes: meta.changes + 1, deleted };
   await store.save({ put: entry, meta: next });
   meta = next;
   entries = [...entries.filter(e => e.id !== entry.id), entry];
-}
-async function remove(entry) {
+  guard(autoSync)();
+});
+const remove = entry => serial(async () => {
   const current = entries.find(e => e.id === entry.id);
   const next = { ...meta, changes: meta.changes + 1, deleted: { ...meta.deleted, [entry.id]: core.stamp(current.modified) } };
   await store.save({ remove: entry.id, meta: next });
   meta = next;
   entries = entries.filter(e => e.id !== entry.id);
-}
-async function setAll(d, change) {
+  guard(autoSync)();
+});
+async function setAll(d, change, keepForm = false) {
   const next = { ...meta, currency: d.currency, deleted: d.deleted, ...change };
   await store.replaceAll(d.entries, next);
-  [entries, meta, form] = [d.entries, next, null];
+  [entries, meta, form] = [d.entries, next, keepForm ? form : null];
 }
 async function setMeta(change) {
   const next = { ...meta, ...change };
@@ -275,7 +282,7 @@ function welcome() {
 async function importCsv(file) {
   const { entries: imported, currency, skipped } = core.fromAndroMoney(await file.text());
   if (entries.length && !confirm(`Replace the ${entries.length} entries in this app with ${imported.length} from the file? Anything entered only here will be lost.`)) return;
-  await setAll(core.replacement(data(), { schema: 1, currency, entries: imported, deleted: {} }), { changes: imported.length });
+  await serial(() => setAll(core.replacement(data(), { schema: 1, currency, entries: imported, deleted: {} }), { changes: imported.length }));
   show("accounts");
   toast(`Imported ${imported.length} entries` + (skipped ? `, skipped ${skipped} unreadable rows` : ""));
 }
@@ -286,10 +293,17 @@ function backupView() {
   return [
     h("h1", {}, "Backup"),
     meta.key ? h("div", { class: "card" },
-      h("p", {}, `Last backup: ${last}`),
-      h("p", { class: meta.changes ? "bad" : "good" }, meta.changes ? `Changes not backed up: ${meta.changes.toLocaleString()}` : "Everything is backed up"),
-      !meta.tested && h("p", { class: "quiet" }, "Not tested yet. After your first backup, use “Check or merge a file” once to be sure the file and your password work."),
-      h("button", { class: "primary", id: "backup", disabled: !entries.length, onclick: guard(backUp) }, "Back up now"),
+      h("p", {}, `Last saved: ${last}`),
+      h("p", { class: meta.changes ? "bad" : "good" }, meta.changes ? `Changes not saved to the file: ${meta.changes.toLocaleString()}` : "Everything is saved"),
+      !meta.tested && h("p", { class: "quiet" }, "Not tested yet. After saving, use “Check or merge a file” once to be sure the file and your password work."),
+      phone() ? [h("button", { class: "primary", onclick: guard(saveCopy) }, "Save file"),
+        h("p", { class: "quiet" }, `Choose “Save to Files”, your Google Drive folder, and Replace. If you used another device since, merge ${FILE} below first.`)]
+      : canLink() ? [meta.file ? h("button", { class: "primary", onclick: guard(async () => { const n = await sync(); render(); toast(n ? `Changes from other devices: ${n}` : "In sync"); }) }, `Sync with ${meta.file.name}`)
+        : h("p", { class: "quiet" }, `Keep this app connected to one ${FILE} in your Google Drive folder.`),
+        h("button", { class: "wide", onclick: guard(() => link(false)) }, meta.file ? "Connect a different file" : "Connect an existing file"),
+        !meta.file && h("button", { class: "wide", onclick: guard(() => link(true)) }, "Create a new file"),
+        h("button", { class: "wide link", onclick: guard(saveCopy) }, "Download a copy")]
+      : h("button", { class: "primary", onclick: guard(saveCopy) }, "Download file"),
       filePicker("Check or merge a file", openBackup)) : passwordCard(),
     h("div", { class: "card" }, h("h2", {}, "Bring in data"), !meta.key && filePicker("Restore a backup", openBackup), importer()),
     meta.key && h("details", { class: "card" }, h("summary", {}, "Change backup password"), h("p", { class: "quiet" }, "Older backups still need the old password."), passwordForm()),
@@ -309,29 +323,75 @@ function passwordForm() {
       const key = await core.deriveKey(one.value);
       await setMeta({ key, tested: false, changes: Math.max(1, meta.changes) });
       render();
-      toast("Password set. Now make a backup.");
+      toast("Password set. Now save the file.");
     }),
   }, h("label", {}, h("span", {}, "Password"), one), h("label", {}, h("span", {}, "Repeat"), two), h("button", { class: "wide" }, "Set password"));
 }
 
-async function backUp() {
-  const now = new Date(), included = meta.changes;
-  const text = await core.encryptBackup(data(), meta.key, now);
-  const name = `money-backup-${today(now)}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.json`;
-  const file = new File([text], name, { type: "application/json" });
-  let shared = false;
-  if (matchMedia("(pointer: coarse)").matches && navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file] }); shared = true; }
-    catch (e) { if (e.name === "AbortError") return toast("Backup cancelled"); } // anything else: download instead
-  }
-  if (!shared) {
+const phone = () => matchMedia("(pointer: coarse)").matches && !!navigator.canShare?.({ files: [new File(["{}"], FILE, { type: "application/octet-stream" })] });
+const canLink = () => "showOpenFilePicker" in window;
+const PICKER = { types: [{ description: "MoneyApp data", accept: { "application/octet-stream": [".moneyapp", ".json"] } }] };
+
+/** Hands the file to the phone's share sheet, or to the browser's downloads. */
+async function saveCopy() {
+  const now = new Date(), included = meta.changes, share = phone();
+  const file = new File([await core.encryptBackup(data(), meta.key, now)], FILE, { type: "application/octet-stream" });
+  if (share) {
+    try { await navigator.share({ files: [file] }); }
+    catch (e) { if (e.name === "AbortError") return toast("Saving cancelled"); throw e; }
+  } else {
     const url = URL.createObjectURL(file);
-    h("a", { href: url, download: name }).click();
+    h("a", { href: url, download: FILE }).click();
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
   await setMeta({ lastBackup: now.toISOString(), changes: Math.max(0, meta.changes - included) });
   render();
-  toast(shared ? "Backup shared" : "Backup saved to your downloads");
+  toast(share ? "File shared" : "Saved to your downloads");
+}
+
+/** Desktop browsers: stay connected to one file, for example in the Google Drive folder. */
+async function link(create) {
+  let file;
+  // The "create" dialog empties a file that already exists, so existing files have their own button.
+  try { file = create ? await showSaveFilePicker({ ...PICKER, suggestedName: FILE }) : (await showOpenFilePicker(PICKER))[0]; }
+  catch (e) { if (e.name === "AbortError") return; throw e; }
+  await sync(file);
+  render();
+  toast(`Connected to ${file.name}`);
+}
+
+/** Merges the connected file into the app, then writes the result back if the file lacks anything. */
+const sync = (file = meta.file) => serial(async () => {
+  if (await file.requestPermission({ mode: "readwrite" }) !== "granted") throw new Error("The browser was not allowed to use the file.");
+  const text = await (await file.getFile()).text(), mine = data();
+  let all = mine, theirs = null;
+  if (text) {
+    const header = core.readHeader(text); // refuses to touch a file that is not ours
+    if (header.salt !== meta.key.salt || header.iterations !== meta.key.iterations)
+      throw new Error("That file was saved with another password. Use “Check or merge a file” first.");
+    theirs = await core.decryptBackup(header, meta.key);
+    all = core.merge(mine, theirs);
+  }
+  const now = new Date();
+  if (!theirs || core.differences(all, theirs)) {
+    const next = await core.encryptBackup(all, meta.key, now), out = await file.createWritable();
+    await out.write(next);
+    await out.close();
+    if (await (await file.getFile()).text() !== next) throw new Error("The file was not saved correctly. Please try again.");
+  }
+  const arrived = core.differences(all, mine);
+  const change = { file, changes: 0, lastBackup: now.toISOString(), tested: meta.tested || !!theirs };
+  if (arrived) await setAll(all, change, true); else await setMeta(change);
+  return arrived;
+});
+
+/** Syncs without being asked, but only if the browser already allows it. Never disturbs a half-typed entry. */
+async function autoSync() {
+  if (!meta.file || !meta.key || await meta.file.queryPermission({ mode: "readwrite" }) !== "granted") return;
+  const arrived = await sync();
+  if (view === "add" ? arrived && !form?.amount && !form?.original : !opened && view !== "backup") render();
+  else navigation();
+  if (arrived) toast(`Changes from other devices: ${arrived}`);
 }
 
 async function openBackup(file) {
@@ -360,8 +420,9 @@ function openedView() {
   const { data: theirs, backup } = opened, mine = data();
   const missing = core.differences(mine, theirs), extra = core.differences(theirs, mine), same = !missing && !extra;
   const finish = async (d, text) => {
-    const first = !meta.key; // a new device continues with the password of the file
-    await setAll(d, { changes: core.differences(d, theirs), lastBackup: backup.created, key: meta.key ?? opened.key, tested: first || meta.tested });
+    // all devices sharing a file need the same password; a new device simply takes the file's
+    const adopt = !meta.key || (meta.key.salt !== backup.salt && confirm("This file was saved with another password. Use that password in this app from now on?"));
+    await serial(() => setAll(d, { changes: core.differences(d, theirs), lastBackup: backup.created, key: adopt ? opened.key : meta.key, tested: adopt || meta.tested }));
     opened = null;
     show("accounts");
     toast(text);
@@ -397,6 +458,9 @@ function show(name, keepOpened = false) {
 
 function render() {
   $("view").replaceChildren(...[VIEWS[view][1]()].flat().filter(Boolean));
+  navigation();
+}
+function navigation() {
   $("nav").replaceChildren(...Object.entries(VIEWS).map(([name, [label]]) => h("button", {
     "aria-current": view === name ? "page" : "false", onclick: () => show(name),
   }, label, name === "backup" && meta.changes > 0 && h("span", { class: "badge" }, meta.changes > 99 ? "99+" : String(meta.changes)))));
@@ -405,6 +469,7 @@ function render() {
 // the app may stay open for days: start each new day with the right date
 let shownDay = today();
 document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) guard(autoSync)();
   if (document.hidden || shownDay === today()) return;
   if (form && !form.original && form.date === shownDay) form.date = today();
   shownDay = today();
@@ -416,6 +481,7 @@ try {
   entries = saved.entries;
   meta = { ...meta, ...saved.meta };
   render();
+  guard(autoSync)();
   navigator.storage?.persist?.(); // asks the browser not to clear the data on its own
   navigator.serviceWorker?.register("sw.js").catch(console.error);
 } catch (e) {
