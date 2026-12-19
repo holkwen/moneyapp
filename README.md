@@ -54,6 +54,7 @@ Setup is described in [`sync/README.md`](sync/README.md).
 ## Features
 
 - Expenses, income and transfers with categories, accounts and notes
+- Monthly and yearly reports: income, expenses, savings, and spending by category
 - Correcting an account's balance without counting it as income or an expense (tap the account)
 - Search, editing and undo
 - Merging of changes from several devices, keeping the latest version of each entry

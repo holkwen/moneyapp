@@ -46,6 +46,29 @@ export function totals(entries, prefix = "") {
   return t;
 }
 
+/** Expenses by category for dates starting with the prefix, refunds deducted, largest first. */
+export function spending(entries, prefix, category) {
+  const groups = new Map();
+  for (const e of entries) {
+    if (e.opening || !e.date.startsWith(prefix)) continue;
+    const kind = kindOf(e), key = category === undefined ? e.category : e.subcategory;
+    if ((kind !== "expense" && kind !== "refund") || (category !== undefined && e.category !== category)) continue;
+    const g = groups.get(key) ?? { name: key, cents: 0, count: 0 };
+    g.cents += kind === "refund" ? -e.cents : e.cents;
+    g.count++;
+    groups.set(key, g);
+  }
+  return [...groups.values()].sort((a, b) => b.cents - a.cents);
+}
+
+/** Moves "2026-01" or "2026" by some months or years. */
+export function shift(period, by) {
+  const [y, m] = period.split("-").map(Number);
+  if (!m) return String(y + by).padStart(4, "0");
+  const n = y * 12 + m - 1 + by;
+  return `${String(Math.floor(n / 12)).padStart(4, "0")}-${String(n % 12 + 1).padStart(2, "0")}`;
+}
+
 export const newestFirst = (a, b) =>
   a.date !== b.date ? (a.date < b.date ? 1 : -1) : a.time !== b.time ? (a.time < b.time ? 1 : -1) : b.n - a.n;
 

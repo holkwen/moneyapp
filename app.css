@@ -52,8 +52,25 @@ h2 + .row, .row:first-child { border-top: 0; }
 .row small { display: block; color: var(--ink2); }
 .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
+.stepper { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.stepper button { min-width: 52px; font-size: 22px; line-height: 1; }
+.columns { display: flex; gap: 2px; margin-bottom: 8px; }
+.columns button { flex: 1; min-width: 0; padding: 0; background: none; border-radius: 4px; }
+.columns button:disabled { opacity: 1; cursor: default; }
+.column { display: flex; align-items: flex-end; height: 120px; border-bottom: 1px solid var(--line); padding: 0 2px; }
+.column i { flex: 1; background: var(--accent); opacity: .45; border-radius: 4px 4px 0 0; }
+.columns [aria-current=true] i { opacity: 1; }
+.columns small { display: block; color: var(--ink2); font-size: 12px; padding-top: 4px; }
+.columns [aria-current=true] small { color: var(--ink); font-weight: 600; }
+.bar { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; width: 100%; text-align: left; background: none; border-radius: 0; padding: 8px 0; min-height: 44px; }
+.bar > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.bar.inner { padding-left: 16px; font-size: 14px; }
+.track { grid-column: 1 / -1; height: 8px; }
+.track i { display: block; height: 100%; min-width: 2px; background: var(--accent); border-radius: 0 4px 4px 0; }
+.bar.inner i { opacity: .55; }
+
 nav { display: flex; background: var(--card); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
-nav button { flex: 1; background: none; border-radius: 0; min-height: 52px; padding: 4px; font-size: 14px; color: var(--ink2); }
+nav button { flex: 1; min-width: 0; background: none; border-radius: 0; min-height: 52px; padding: 4px 2px; font-size: 14px; color: var(--ink2); }
 nav button[aria-current=page] { color: var(--accent); font-weight: 600; }
 .badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: #c22f30; color: #fff; font-size: 12px; line-height: 18px; }
 #toast { position: fixed; left: 16px; right: 16px; top: calc(8px + env(safe-area-inset-top)); max-width: 528px; margin: 0 auto; display: none; align-items: center; justify-content: space-between; gap: 8px; background: #2b2b2e; color: #fff; border-radius: 10px; padding: 6px 6px 6px 14px; min-height: 48px; }

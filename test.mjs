@@ -14,6 +14,10 @@ const sample = { schema: 1, currency: "EUR", deleted: {}, entries: [
 assert.deepEqual(core.totals(sample.entries, "2026-12"), { income: 200, expense: 2500, investment: 1000 });
 assert.deepEqual([...core.balances(sample.entries)], [["Cash", 4200], ["Bank", 2500]]);
 
+assert.deepEqual(core.spending(sample.entries, "2026-12"), [{ name: "Питание", cents: 3000, count: 1 }, { name: core.REFUND, cents: -500, count: 1 }]);
+assert.equal(core.spending(sample.entries, "2026").reduce((s, g) => s + g.cents, 0), core.totals(sample.entries, "2026").expense);
+assert.deepEqual([core.shift("2026-12", 1), core.shift("2026-01", -1), core.shift("2026-03", -14), core.shift("2026", -1)], ["2027-01", "2025-12", "2025-01", "2025"]);
+
 // correcting a balance changes the opening balance only
 for (const [account, target] of [["Cash", 5000], ["Cash", -100], ["Bank", 0], ["Bank", 2500]]) {
   const fixed = { id: "new", n: 99, modified: "", ...core.openingFor(sample.entries, account, target) };
