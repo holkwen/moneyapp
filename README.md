@@ -1,14 +1,78 @@
 # Money
 
-A small expense tracker that runs in the browser and installs to a phone's home screen. Entries stay on the device
-(IndexedDB) and in one encrypted file, `money.moneyapp`, that all devices merge into and AndroMoneyViewer can open.
-Edge and Chrome on a PC can stay connected to that file; on a phone it is saved and opened by hand, or on any
-device automatically through a small script in your own Google account (see `sync/README.md`).
+A personal expense tracker that runs in the browser and can be added to a phone's home screen. You enter your own
+expenses, income and transfers by hand, and it shows your account balances and monthly totals.
 
-- Try it on this PC: `start.cmd` (needs Node.js), then http://localhost:8080
-- Test: `node test.mjs` or `node test.mjs "path\to\AndroMoney.csv"`
-- Open a backup without either app: `node decrypt.mjs <file>`; the format is in `FORMAT.md`
+**App:** https://holkwen.github.io/moneyapp/
 
-`core.js` has the rules, encryption and merging; `store.js` saves to the browser; `app.js` is the interface.
-For a phone, host these files over HTTPS. After changing any file, also change `VERSION` in `sw.js`.
-The category names Возврат and Инвестиции have a special meaning in `core.js` and in the viewer's `Ledger.cs`.
+This is a private hobby project. It is not a bank, a payment service or a shop, and it is not affiliated with one.
+It never asks for bank details, card numbers, or the password of any other account, and it cannot move money.
+
+## Where your data goes
+
+- **On your device.** Entries are stored in your browser's own storage (IndexedDB). That is enough to use the app,
+  including offline. There is no user account and no server belonging to this project.
+- **In a file, if you save one.** The app can save everything to one encrypted file, `money.moneyapp`, in the place you choose.
+- **In your own Google Drive, if you turn on automatic sync.** See below. It is off until you set it up.
+
+The app sends your entries nowhere else. It has no analytics, advertising, tracking or third-party libraries.
+The browser enforces this too: the content security policy in `index.html` only allows connections to the app's own site
+and to Google's script service, which the optional sync uses.
+
+The app's files are hosted on GitHub Pages, so GitHub sees ordinary page requests, as with any website. It does not see your entries.
+
+## Why the app asks for a password
+
+- **Backup password:** you invent it yourself, and it encrypts your file on your device before the file is saved or synced.
+  The password is never sent anywhere, and nobody can recover it, so keep it in a password manager.
+- **Access key:** only for automatic sync. It is a random value you create for your own script, so that nobody else can use it.
+
+Do not enter the password of your bank, Google or any other account. The app has no use for it.
+
+## Automatic sync (optional)
+
+Without sync, the app works fully: you save and open the file yourself. In Edge and Chrome on a PC, it can also stay connected
+to a file on your disk.
+
+A web page cannot read or write a file in Google Drive by itself. `sync/Code.gs` is a small script that you install in
+**your own** Google account to do that, so that several devices share one file:
+
+- It reads and writes only `money.moneyapp`. Google asks for access to the whole Drive because scripts like this have no narrower choice.
+- It receives only the encrypted file, never the password, so it cannot read your entries.
+- It refuses every request without your access key.
+- The app contacts only the script address that you enter. You can turn sync off at any time.
+
+Setup is described in [`sync/README.md`](sync/README.md).
+
+## Security
+
+- Files are encrypted with AES-256-GCM. The key is derived from your password with PBKDF2-SHA-256 (600,000 rounds). Damaged or altered
+  files are rejected. The format is documented in [`FORMAT.md`](FORMAT.md).
+- Entries inside the app are **not** additionally encrypted. They are protected by your device's lock, like those of most apps.
+- The browser can delete its storage, for example when you remove the home screen icon. Save the file or use sync.
+
+## Features
+
+- Expenses, income and transfers with categories, accounts and notes
+- Search, editing and undo
+- Merging of changes from several devices, keeping the latest version of each entry
+- Import of AndroMoney CSV exports
+
+There is one currency per file. The category names `Возврат` (refunds, deducted from expenses) and `Инвестиции` (investments, shown separately)
+have a special meaning.
+
+## For developers
+
+Plain JavaScript without a build step. Node.js is only needed to run it locally, for the tests, or for `decrypt.mjs`.
+
+| File | Purpose |
+|---|---|
+| `core.js` | Rules, import, encryption and merging |
+| `store.js` | Storage in the browser |
+| `app.js` | User interface and sync |
+| `sw.js` | Offline copy of the app's files. Change `VERSION` in it whenever an app file changes |
+| `sync/Code.gs` | The optional Google Apps Script |
+| `decrypt.mjs` | Opens a saved file without the app: `node decrypt.mjs money.moneyapp` |
+
+- Run locally: `node serve.mjs`, then open http://localhost:8080 (or `start.cmd` on Windows)
+- Test: `node test.mjs`
