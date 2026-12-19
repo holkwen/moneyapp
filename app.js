@@ -139,6 +139,7 @@ function addView() {
 
   return [
     h("h1", {}, f.original ? "Edit entry" : "New entry"),
+    !f.original && updateCard(),
     !f.original && backupReminder(),
     h("div", { class: "segments" }, TYPES.map(t => h("button", {
       "aria-pressed": f.type === t, onclick: () => {
@@ -294,6 +295,7 @@ function backupView() {
   const last = meta.lastBackup ? new Date(meta.lastBackup).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "never";
   return [
     h("h1", {}, "Backup"),
+    updateCard(),
     meta.key ? h("div", { class: "card" },
       h("p", {}, `Last saved: ${last}`),
       h("p", { class: meta.changes ? "bad" : "good" }, meta.changes ? `Changes not saved to the file: ${meta.changes.toLocaleString()}` : "Everything is saved"),
@@ -572,6 +574,25 @@ function aboutView() {
     h("button", { class: "wide", onclick: () => show(accounts().length ? "backup" : "add") }, "Back")];
 }
 
+// ---- updates ----
+
+let updateReady = false;
+const updateCard = () => updateReady && h("div", { class: "card warn" }, h("button", { class: "row", onclick: () => location.reload() },
+  h("span", {}, "A new version of the app is ready"), "Update ›"));
+
+async function watchForUpdates() {
+  const workers = navigator.serviceWorker;
+  if (!workers) return;
+  const updating = !!workers.controller; // false on the very first visit, which is not an update
+  workers.addEventListener("controllerchange", () => {
+    if (!updating) return;
+    updateReady = true;
+    if (!opened && !form?.amount && !form?.original && view !== "history" && !document.activeElement?.matches("input")) render();
+  });
+  const registration = await workers.register("sw.js");
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) registration.update().catch(() => {}); });
+}
+
 // ---- frame ----
 
 const VIEWS = { add: ["Add", addView], history: ["History", historyView], accounts: ["Accounts", accountsView], backup: ["Backup", backupView], about: [null, aboutView] };
@@ -613,7 +634,7 @@ try {
   render();
   guard(autoSync)();
   navigator.storage?.persist?.(); // asks the browser not to clear the data on its own
-  navigator.serviceWorker?.register("sw.js").catch(console.error);
+  watchForUpdates().catch(console.error);
 } catch (e) {
   $("view").replaceChildren(h("h1", {}, "Could not open the app's data"), h("p", {}, e.message));
 }
