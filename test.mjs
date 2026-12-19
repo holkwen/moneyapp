@@ -14,6 +14,16 @@ const sample = { schema: 1, currency: "EUR", deleted: {}, entries: [
 assert.deepEqual(core.totals(sample.entries, "2026-12"), { income: 200, expense: 2500, investment: 1000 });
 assert.deepEqual([...core.balances(sample.entries)], [["Cash", 4200], ["Bank", 2500]]);
 
+// correcting a balance changes the opening balance only
+for (const [account, target] of [["Cash", 5000], ["Cash", -100], ["Bank", 0], ["Bank", 2500]]) {
+  const fixed = { id: "new", n: 99, modified: "", ...core.openingFor(sample.entries, account, target) };
+  const all = [...sample.entries.filter(e => e.id !== fixed.id), fixed];
+  core.checkData({ ...sample, entries: all });
+  assert.equal(core.balances(all).get(account), target, `${account} becomes ${target}`);
+  assert.deepEqual(core.totals(all), core.totals(sample.entries), "income and expenses unchanged");
+  assert.equal(fixed.id, account === "Cash" ? "e1" : "new");
+}
+
 const key = await core.deriveKey("correct horse battery");
 const text = await core.encryptBackup(sample, key);
 const open = async (t, password = "correct horse battery") => {

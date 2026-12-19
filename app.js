@@ -5,7 +5,7 @@ let entries = [];
 // changes: entries changed since the last backup. tested: a backup made with this password was opened again.
 let meta = { currency: "EUR", changes: 0, lastBackup: null, key: null, tested: false, deleted: {}, file: null, remote: null };
 const FILE = "money.moneyapp"; // the same name everywhere; devices merge into it
-let view = "add", form, search = "", limit = 100, opened = null;
+let view = "add", form, search = "", limit = 100, opened = null, correcting = null; // the account whose balance is being corrected
 
 const $ = id => document.getElementById(id);
 const pad = n => String(n).padStart(2, "0");
@@ -245,11 +245,13 @@ function accountsView() {
   const all = [...core.balances(entries)].sort((a, b) => b[1] - a[1]);
   const month = today().slice(0, 7), t = core.totals(entries, month);
   const row = (name, cents, strong) => h("div", { class: "row" }, h(strong ? "b" : "span", {}, name), h(strong ? "b" : "span", { class: "num" + (cents < 0 ? " bad" : "") }, money(cents)));
+  if (correcting && all.some(([n]) => n === correcting)) return correctView(correcting, all.find(([n]) => n === correcting)[1]);
   const name = h("input", { placeholder: "Name", "aria-label": "Account name", id: "account-name" });
   const start = h("input", { placeholder: "0,00", inputMode: "decimal", id: "account-start" });
   return [
     h("h1", {}, "Accounts"),
-    h("div", { class: "card" }, all.map(([n, c]) => row(n, c)), row("Total", all.reduce((s, x) => s + x[1], 0), true)),
+    h("div", { class: "card" }, all.map(([n, c]) => h("button", { class: "row", onclick: () => { correcting = n; render(); $("view").scrollTop = 0; } },
+      h("span", {}, n), h("span", { class: "num" + (c < 0 ? " bad" : "") }, money(c)), h("span", { class: "quiet", "aria-hidden": "true" }, "›"))), row("Total", all.reduce((s, x) => s + x[1], 0), true)),
     h("div", { class: "card" }, h("h2", {}, "This month"), row("Income", t.income), row("Expenses, refunds deducted", t.expense), row("Invested", t.investment)),
     h("div", { class: "card" }, h("h2", {}, "Add an account"),
       h("label", {}, h("span", {}, "Name"), name), h("label", {}, h("span", {}, "Balance now"), start),
@@ -264,6 +266,48 @@ function accountsView() {
         }),
       }, "Add account")),
   ];
+}
+
+function correctView(account, balance) {
+  const close = () => { correcting = null; render(); };
+  const amount = h("input", { class: "amount", id: "real-balance", inputMode: "decimal", placeholder: "0,00", autocomplete: "off", "aria-label": "Real balance", oninput: () => preview() });
+  // the number keypad of the iPhone has no minus sign
+  const below = h("input", { type: "checkbox", id: "below-zero", checked: balance < 0, onchange: () => preview() });
+  const result = h("p", { class: "quiet", id: "correction" });
+  const target = () => {
+    const text = amount.value.trim(), minus = /^[-−]/.test(text), cents = core.parseAmount(text.replace(/^[-−]/, ""));
+    return cents === null ? null : cents && (minus || below.checked) ? -cents : cents;
+  };
+  function preview() {
+    const t = target();
+    result.textContent = t === null ? "" : t === balance ? "The balance is already right." : `Will be corrected by ${t > balance ? "+" : "−"}${money(Math.abs(t - balance))}`;
+  }
+  return [h("h1", {}, "Correct balance"),
+    h("div", { class: "card" }, h("div", { class: "row" }, h("span", {}, account), h("span", { class: "num" + (balance < 0 ? " bad" : "") }, money(balance))),
+      h("p", { class: "quiet" }, "First enter any missing transactions. Then type the real balance, for example from your bank. The difference goes into the account's opening balance, so it does not count as income or an expense. Earlier balances change by the same amount.")),
+    amount,
+    h("div", { class: "card" }, h("label", {}, h("span", {}, "Below zero"), below)),
+    result,
+    h("button", {
+      class: "primary", onclick: guard(async ev => {
+        const t = target();
+        if (t === null) return toast("Enter the balance as a number, such as 12,50");
+        const now = core.balances(entries).get(account) ?? 0; // a sync may have changed it since this page was drawn
+        if (now !== balance) { render(); return toast("The balance has just changed. Please check it again."); }
+        if (t === now) return close();
+        ev.target.disabled = true;
+        const old = entries.find(e => e.opening && (e.from === account || e.to === account));
+        const entry = { id: crypto.randomUUID(), n: nextNumber(), ...core.openingFor(entries, account, t) };
+        try { await put(entry); } catch (e) { ev.target.disabled = false; throw e; }
+        close();
+        toast(`${account} is now ${money(t)}`, "Undo", guard(async () => {
+          const current = entries.find(e => e.id === entry.id);
+          if (old) await put({ ...old, modified: current?.modified ?? "" }); else if (current) await remove(current);
+          render();
+        }));
+      }),
+    }, "Correct balance"),
+    h("button", { class: "wide", onclick: close }, "Cancel")];
 }
 
 // ---- backup ----
@@ -496,7 +540,7 @@ async function autoSync() {
     if (!meta.file || await meta.file.queryPermission({ mode: "readwrite" }) !== "granted") return;
     arrived = await sync();
   }
-  if (view === "add" ? arrived && !form?.amount && !form?.original : !opened && view !== "backup") render();
+  if (view === "add" ? arrived && !form?.amount && !form?.original : !opened && !correcting && view !== "backup") render();
   else navigation();
   if (arrived) toast(`Changes from other devices: ${arrived}`);
 }
@@ -587,7 +631,7 @@ async function watchForUpdates() {
   workers.addEventListener("controllerchange", () => {
     if (!updating) return;
     updateReady = true;
-    if (!opened && !form?.amount && !form?.original && view !== "history" && !document.activeElement?.matches("input")) render();
+    if (!opened && !form?.amount && !form?.original && !correcting && view !== "history" && !document.activeElement?.matches("input")) render();
   });
   const registration = await workers.register("sw.js");
   document.addEventListener("visibilitychange", () => { if (!document.hidden) registration.update().catch(() => {}); });
@@ -599,6 +643,7 @@ const VIEWS = { add: ["Add", addView], history: ["History", historyView], accoun
 
 function show(name, keepOpened = false) {
   if (!keepOpened) opened = null;
+  correcting = null;
   if (name !== "add" && form?.original) form = null;
   view = name;
   render();

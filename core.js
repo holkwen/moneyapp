@@ -24,6 +24,16 @@ export function balances(entries) {
   return result;
 }
 
+/**
+ * The account's opening balance, changed so that its balance now is `target` cents. Income and expenses stay as they are.
+ * Returns the fields to save; `id` and `n` are missing if the account has no opening balance yet.
+ */
+export function openingFor(entries, account, target) {
+  const old = entries.find(e => e.opening && (e.from === account || e.to === account));
+  const start = (old ? (old.to === account ? old.cents : -old.cents) : 0) + target - (balances(entries).get(account) ?? 0);
+  return { date: "", time: "", category: "", subcategory: "", note: "", ...old, opening: true, cents: Math.abs(start), from: start < 0 ? account : "", to: start < 0 ? "" : account };
+}
+
 /** Totals for dates starting with the prefix, such as "2026-12". Refunds reduce expenses. */
 export function totals(entries, prefix = "") {
   const t = { income: 0, expense: 0, investment: 0 };
