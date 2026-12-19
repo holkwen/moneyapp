@@ -9,7 +9,9 @@
 <meta name="robots" content="noindex">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f4f6">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b0b0b">
-<title>Money</title>
+<title>Money – personal expense tracker</title>
+<meta name="description" content="A private, open-source expense tracker. Entries stay on your device or in your own encrypted file.">
+<meta name="apple-mobile-web-app-title" content="Money">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
@@ -17,6 +19,11 @@
 </head>
 <body>
 <main id="view"></main>
+<noscript>
+<h1>Money</h1>
+<p>A personal, open-source expense tracker. It needs JavaScript to run. It is not a bank or payment service and never asks for bank details.</p>
+<p><a href="https://github.com/holkwen/moneyapp">Source code and privacy information</a></p>
+</noscript>
 <div id="toast" role="status"></div>
 <nav id="nav"></nav>
 <script type="module" src="app.js"></script>

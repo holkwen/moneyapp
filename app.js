@@ -275,8 +275,9 @@ const importer = cls => filePicker("Import AndroMoney CSV", importCsv, cls);
 
 function welcome() {
   return [h("h1", {}, "Welcome"),
-    h("div", { class: "card" }, h("p", {}, "Your entries stay on this device. Nothing is sent anywhere unless you share a backup."), importer("primary"),
-      filePicker("Restore a backup", openBackup), h("button", { class: "wide", onclick: () => show("accounts") }, "Start empty: add an account"))];
+    h("div", { class: "card" }, h("p", {}, "A personal expense tracker. You enter expenses and income by hand; they stay on this device unless you save a file or turn on sync to your own Google Drive."),
+      h("p", { class: "quiet" }, "This is a private, open-source project, not a bank or payment service. It never asks for bank details."), importer("primary"),
+      filePicker("Restore a backup", openBackup), h("button", { class: "wide", onclick: () => show("accounts") }, "Start empty: add an account")), aboutLink()];
 }
 
 async function importCsv(file) {
@@ -316,6 +317,7 @@ function backupView() {
     meta.key && remoteCard(),
     h("div", { class: "card" }, h("h2", {}, "Bring in data"), !meta.key && filePicker("Restore a backup", openBackup), importer()),
     meta.key && h("details", { class: "card" }, h("summary", {}, "Change backup password"), h("p", { class: "quiet" }, "Older backups still need the old password."), passwordForm()),
+    aboutLink(),
   ];
 }
 
@@ -340,7 +342,8 @@ function remoteCard() {
 }
 
 const passwordCard = () => h("div", { class: "card" }, h("h2", {}, "Choose a backup password"),
-  h("p", { class: "quiet" }, "Backups are encrypted with it. Generate a long one in your password manager and keep it there: without it, nobody can open the backups."), passwordForm());
+  h("p", { class: "quiet" }, "Backups are encrypted with it. Generate a long one in your password manager and keep it there: without it, nobody can open the backups."),
+  h("p", { class: "quiet" }, "Invent a new one. Never enter the password of your bank, Google or any other account here."), passwordForm());
 
 function passwordForm() {
   const one = h("input", { type: "password", autocomplete: "new-password", id: "password" }), two = h("input", { type: "password", autocomplete: "new-password", id: "password2" });
@@ -547,9 +550,31 @@ function openedView() {
     }, "Replace everything with this file"), back)];
 }
 
+// ---- about ----
+
+const aboutLink = () => h("button", { class: "wide link", onclick: () => show("about") }, "About and privacy");
+
+function aboutView() {
+  const version = h("p", { class: "quiet" });
+  // the name of the offline copy in use, such as money-5
+  globalThis.caches?.keys().then(keys => { const own = keys.filter(k => k.startsWith("money-")); if (own.length) version.textContent = `Version: ${own.join(", update waiting: ")}`; }).catch(() => {});
+  const section = (title, ...texts) => h("div", { class: "card" }, h("h2", {}, title), texts.map(x => (typeof x === "string" ? h("p", {}, x) : x)));
+  return [h("h1", {}, "About"),
+    section("What this is", "A personal expense tracker. You enter your own expenses, income and transfers by hand, and it shows balances and monthly totals.",
+      "It is a private, open-source hobby project. It is not a bank, a payment service or a shop, and not affiliated with one. It cannot move money."),
+    section("Where your data goes", "Entries are stored in this browser, on this device. There is no account, no advertising and no tracking.",
+      "If you save a file, it is encrypted on this device first and goes to the place you choose.",
+      "If you turn on automatic sync, the same encrypted file goes to your own Google Drive, through a small script that you install in your own Google account. The app works fully without it."),
+    section("Passwords", "The backup password is one you invent. It only encrypts your file, is never sent anywhere, and cannot be recovered.",
+      "The access key belongs to your own sync script. The app never needs your bank details or the password of any other account, so do not enter them."),
+    section("Keep in mind", "Entries in the app are protected by your device's lock, not by the backup password. Removing the app or clearing browser data can delete them, so save the file or use sync."),
+    section("Source code", h("p", {}, h("a", { href: "https://github.com/holkwen/moneyapp", target: "_blank", rel: "noopener noreferrer" }, "github.com/holkwen/moneyapp")), "MIT license, without any warranty.", version),
+    h("button", { class: "wide", onclick: () => show(accounts().length ? "backup" : "add") }, "Back")];
+}
+
 // ---- frame ----
 
-const VIEWS = { add: ["Add", addView], history: ["History", historyView], accounts: ["Accounts", accountsView], backup: ["Backup", backupView] };
+const VIEWS = { add: ["Add", addView], history: ["History", historyView], accounts: ["Accounts", accountsView], backup: ["Backup", backupView], about: [null, aboutView] };
 
 function show(name, keepOpened = false) {
   if (!keepOpened) opened = null;
@@ -564,7 +589,7 @@ function render() {
   navigation();
 }
 function navigation() {
-  $("nav").replaceChildren(...Object.entries(VIEWS).map(([name, [label]]) => h("button", {
+  $("nav").replaceChildren(...Object.entries(VIEWS).filter(([, [label]]) => label).map(([name, [label]]) => h("button", {
     "aria-current": view === name ? "page" : "false", onclick: () => show(name),
   }, label, name === "backup" && meta.changes > 0 && h("span", { class: "badge" }, meta.changes > 99 ? "99+" : String(meta.changes)))));
 }
