@@ -1,7 +1,7 @@
 // Keeps a copy of the app's files so it works offline. It never sees your entries.
 // Change VERSION whenever any file changes, or phones will keep the old one.
-const VERSION = "money-10";
-const FILES = ["./", "app.css", "app.js", "core.js", "store.js", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"];
+const VERSION = "money-11";
+const FILES = ["./", "app.css", "app.js", "core.js", "invest.js", "store.js", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", e => {
   self.skipWaiting(); // safe: an open page has already loaded all its files; it offers a reload

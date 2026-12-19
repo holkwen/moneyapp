@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import * as core from "./core.js";
+import * as invest from "./invest.js";
 
 for (const [text, cents] of [["12,50", 1250], ["12.5", 1250], ["1.234,56", 123456], ["1,234.56", 123456], ["1.234", 123400],
   ["0,07", 7], ["19.99", 1999], ["1 500", 150000], ["", null], ["12,345,6", null], ["1.2.3", null], ["-5", null], ["abc", null]])
@@ -44,6 +45,22 @@ const named = { ...sample, schema: 2, categories }, renamed = { ...named, catego
 core.checkData(named);
 assert.throws(() => core.checkData({ ...named, categories: { x: cat("nonsense") } }), /not valid/);
 assert.throws(() => core.checkData({ ...named, schema: 4 }), /newer version/);
+{ // holdings from broker records
+  const line = (type, when, more) => ({ source: "x", broker: "Broker", type, when, isin: "US0378331005", name: "Apple", shares: "0", cash: "0", text: "", original: {}, modified: "", ...more });
+  const own = (type, date, more) => ({ source: "own", broker: "Broker", type, date, isin: "US0378331005", name: "Apple", shares: "0", amount: "0", tax: "0", plan: false, known: "2026-12-10T10:00:00", entered: date, modified: "", ...more });
+  const base = { "x|1": line("Transfer", "2026-12-01T10:00:00", { isin: "", cash: "1000" }), "x|2": line("Buy", "2026-12-10T10:00:00", { shares: "4", cash: "-400" }), "prices|latest": { source: "prices", values: { US0378331005: { price: "150", time: "2026-12-18T20:00:00" } }, modified: "" } };
+  const apple = r => invest.portfolio(r).holdings[0];
+  assert.deepEqual([apple(base).shares, apple(base).cost, apple(base).worth], [4, 400, 600]);
+  const typed = { ...base, "own|a": own("Buy", "2026-12-12", { shares: "1", amount: "140" }), "own|b": own("Sell", "2026-12-13", { shares: "2.5", amount: "350", tax: "10" }) };
+  assert.deepEqual([apple(typed).shares, apple(typed).cost, apple(typed).realised], [2.5, 270, 90]);
+  assert.deepEqual(invest.portfolio({ ...typed, "x|3": line("Buy", "2026-12-12T09:00:00", { shares: "1", cash: "-140" }) }).lines.map(l => l.state), ["in-export", "counted"], "an export replaces typed trades");
+  assert.equal(invest.portfolio({ ...base, "own|c": own("Sell", "2026-12-13", { shares: "5", amount: "1" }) }).oversold, "Apple");
+  const entries = [{ date: "2026-12-01", cents: 100000, from: "Giro", to: "My broker" }, { date: "2026-12-12", cents: 5000, from: "Giro", to: "My broker" }], w = invest.wealth(invest.portfolio(base), entries, new Map([["Giro", 20000], ["My broker", 105000]]));
+  assert.deepEqual([w.total, w.other], [200 + 600 + 600 + 50, 200], "later deposits count");
+  assert.equal(invest.portfolio({}), null);
+  assert.deepEqual(["US0378331005", "US0378331006", "x"].map(invest.isIsin), [true, false, false]);
+  assert.deepEqual(["1,5", "10", "1.000,5", "0", "x"].map(invest.parseShares), ["1.5", "10", null, null, null]);
+}
 { // broker records are kept and merged without being understood
   const rec = (x, modified = "2026-12-19T10:00:00.000Z") => ({ source: "own", nested: { b: "1", a: "2" }, x, modified });
   const held = { ...named, schema: 3, investments: { "own|1": rec("a"), "own|2": rec("b") } };

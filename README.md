@@ -70,6 +70,7 @@ Plain JavaScript without a build step. Node.js is only needed to run it locally,
 | File | Purpose |
 |---|---|
 | `core.js` | Rules, import, encryption and merging |
+| `invest.js` | Holdings worked out from broker records |
 | `store.js` | Storage in the browser |
 | `app.js` | User interface and sync |
 | `sw.js` | Offline copy of the app's files. Change `VERSION` in it whenever an app file changes |

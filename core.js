@@ -202,7 +202,7 @@ export function fromAndroMoney(text) {
 // ---- merging files from several devices ----
 // Data is { schema, currency, entries, deleted, categories, investments }, where deleted maps an entry id to the time it was deleted.
 // categories exists from schema 2 on, investments from 3. Versions of the app that do not know them refuse the file instead of dropping them.
-// This app keeps investments (broker records, made by the desktop app) without looking inside. It only needs their `modified`.
+// Here investments (broker records) are only kept and merged by their `modified`. invest.js looks inside.
 
 export const bundle = (currency, entries, deleted, categories = {}, investments = {}) =>
   Object.keys(investments).length ? { schema: 3, currency, entries, deleted, categories, investments }

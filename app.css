@@ -50,6 +50,10 @@ input.search { background: var(--card); border-radius: 10px; padding: 0 12px; ma
 h2 + .row, .row:first-child { border-top: 0; }
 .row > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .row small { display: block; color: var(--ink2); }
+.row small.good { color: var(--good); } .row small.bad { color: var(--bad); }
+.right { text-align: right; }
+.spaced { margin-top: 12px; }
+label.check { grid-template-columns: 1fr auto; }
 .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .stepper { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }

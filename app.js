@@ -1,5 +1,6 @@
 import * as core from "./core.js";
 import * as store from "./store.js";
+import * as invest from "./invest.js";
 
 let entries = [];
 // changes: entries changed since the last backup. tested: a backup made with this password was opened again.
@@ -312,6 +313,7 @@ function accountsView() {
     h("h1", {}, "Accounts"),
     h("div", { class: "card" }, all.map(([n, c]) => h("button", { class: "row", onclick: () => { correcting = n; render(); $("view").scrollTop = 0; } },
       h("span", {}, n), h("span", { class: "num" + (c < 0 ? " bad" : "") }, money(c)), h("span", { class: "quiet", "aria-hidden": "true" }, "›"))), row("Total", all.reduce((s, x) => s + x[1], 0), true)),
+    wealthCard(),
     h("div", { class: "card" }, h("h2", {}, "This month"), row("Income", t.income), row("Expenses, refunds deducted", t.expense), row("Invested", t.investment)),
     h("div", { class: "card" }, h("h2", {}, "Add an account"),
       h("label", {}, h("span", {}, "Name"), name), h("label", {}, h("span", {}, "Balance now"), start),
@@ -368,6 +370,162 @@ function correctView(account, balance) {
       }),
     }, "Correct balance"),
     h("button", { class: "wide", onclick: close }, "Cancel")];
+}
+
+// ---- investments ----
+// The desktop app puts the brokers' exports and the last prices into the file. Here they are shown, and trades can be added.
+
+let trade = null; // the trade form
+let held = {}; // worked out again only when the records changed
+const portfolio = () => (held.from === meta.investments ? held : (held = { from: meta.investments, value: invest.portfolio(meta.investments) })).value;
+const amountOf = value => money(Math.round(value * 100));
+const sharesText = n => n.toLocaleString(undefined, { maximumFractionDigits: 6 });
+const shortDay = date => new Date(date.slice(0, 10) + "T12:00").toLocaleDateString(undefined, { day: "2-digit", month: "2-digit", year: "numeric" });
+const TRADES = { Buy: "Purchase", Sell: "Sale", Dividend: "Dividend" };
+
+/** Saves a broker record, or deletes it if there is none. Returns what was there before. */
+const putRecord = (id, record) => serial(async () => {
+  const old = meta.investments[id], next = { ...meta, changes: meta.changes + 1, investments: { ...meta.investments, [id]: { ...(record ?? { deleted: true }), modified: core.stamp(old?.modified) } } };
+  await store.save({ meta: next });
+  meta = next;
+  changed();
+  return old?.deleted ? undefined : old;
+});
+
+const pair = (name, value, strong, cls = "") => h("div", { class: "row" }, h(strong ? "b" : "span", {}, name), h(strong ? "b" : "span", { class: `num ${cls}` }, value));
+
+/** On the accounts page, once there is broker data. */
+function wealthCard() {
+  const p = portfolio();
+  if (!p) return null;
+  return h("div", { class: "card" }, h("button", { class: "row", onclick: () => show("investments") },
+    h("span", {}, h("b", {}, "Total wealth"), h("small", {}, "With your investments")), h("b", { class: "num" }, amountOf(invest.wealth(p, entries, core.balances(entries)).total)), h("span", { class: "quiet", "aria-hidden": "true" }, "›")));
+}
+
+function investmentsView() {
+  const p = portfolio(), back = h("button", { class: "wide", onclick: () => show("accounts") }, "Back");
+  if (!p) return [h("h1", {}, "Investments"), h("p", {}, "There is no broker data in your file."), back];
+  const w = invest.wealth(p, entries, core.balances(entries)), open = p.holdings.filter(x => x.open), priced = open.filter(x => x.price);
+  const worth = open.reduce((s, x) => s + x.worth, 0), gain = priced.reduce((s, x) => s + x.worth - x.cost, 0), cost = priced.reduce((s, x) => s + x.cost, 0);
+  const change = (g, c) => `${g < 0 ? "▼ −" : "▲ +"}${amountOf(Math.abs(g))}${c > 0 ? ` (${(Math.abs(g) / c * 100).toLocaleString(undefined, { maximumFractionDigits: 1 })} %)` : ""}`;
+  const times = priced.map(x => x.price.time).sort();
+  const lines = [...p.lines].reverse();
+  return [
+    h("h1", {}, "Investments"),
+    h("button", { class: "primary", onclick: () => { trade = newTrade(); show("trade"); } }, "New trade"),
+    h("div", { class: "card spaced" }, pair("Total wealth", amountOf(w.total), true), pair("Securities", amountOf(worth)),
+      w.brokers.flatMap(b => [Math.abs(b.cash) >= 0.005 && pair(`${b.broker}: cash`, amountOf(b.cash)), Math.abs(b.savings) >= 0.005 && pair(`${b.broker}: savings`, amountOf(b.savings))]),
+      pair("All other accounts", amountOf(w.other))),
+    h("div", { class: "card" }, h("h2", {}, "Securities"),
+      priced.length > 0 && pair("Gain", change(gain, cost), false, gain < 0 ? "bad" : "good"),
+      open.map(x => h("div", { class: "row" },
+        h("span", {}, x.name, h("small", {}, `${sharesText(x.shares)} × ${x.price ? amountOf(x.price.value) : "no price"} · ${x.broker}`)),
+        h("span", { class: "num right" }, amountOf(x.worth), x.price ? h("small", { class: x.worth < x.cost ? "bad" : "good" }, change(x.worth - x.cost, x.cost)) : h("small", {}, "what you paid"))))),
+    h("p", { class: "quiet" }, `${times.length ? `Prices of ${shortDay(times.at(-1))}. ` : "No prices yet. "}Update prices on your PC brings new ones. Exports reach to ${Object.entries(p.last).sort().map(([b, d]) => `${shortDay(d)} (${b})`).join(", ")}.`),
+    p.skipped > 0 && h("p", { class: "quiet" }, `Lines not understood and missing here: ${p.skipped}`),
+    lines.length > 0 && h("div", { class: "card" }, h("h2", {}, "My trades"), lines.map(({ trade: t, state }) => h("button", {
+      class: "row", onclick: () => { if (state === "counted") { trade = oldTrade(t); show("trade"); } else removeTrade(t); },
+    }, h("span", {}, t.name, h("small", {}, [shortDay(t.date), t.plan ? "Savings plan" : TRADES[t.type], t.broker,
+      { "in-export": "in the export now", "not-in-export": "not found in the export, not counted", "no-export": "not counted, no export" }[state]].filter(Boolean).join(" · "))),
+      h("span", { class: "num" }, amountOf(t.amount)), h("span", { class: "quiet", "aria-hidden": "true" }, state === "counted" ? "›" : "Delete")))),
+    back,
+  ];
+}
+
+const newTrade = () => {
+  const brokers = Object.keys(portfolio().last).sort();
+  return { type: "Buy", broker: brokers.includes("Scalable") ? "Scalable" : brokers[0], isin: "", other: false, otherIsin: "", otherName: "", date: today(), shares: "", amount: "", tax: "", plan: false };
+};
+const oldTrade = t => {
+  const known = portfolio().holdings.some(x => x.isin === t.isin), local = s => String(s).replace(".", (1.5).toLocaleString()[1]);
+  return { ...newTrade(), old: t, type: t.type, broker: t.broker, isin: known ? t.isin : "", other: !known, otherIsin: t.isin, otherName: t.name, date: t.date,
+    shares: local(t.record.shares), amount: t.amount.toFixed(2), tax: t.tax ? t.tax.toFixed(2) : "", plan: t.plan };
+};
+
+async function removeTrade(t) {
+  const saved = portfolio().lines.map(l => l.trade).filter(x => x.id !== t.id);
+  if (invest.portfolio(meta.investments, saved).oversold) return toast("First delete the sale of these shares.");
+  const before = await putRecord(`own|${t.id}`, null);
+  trade = null;
+  show("investments");
+  toast("Deleted", "Undo", guard(async () => { await putRecord(`own|${t.id}`, before); render(); }));
+}
+
+/** Shares held there, not counting the sale that is being changed. */
+const heldShares = f => (portfolio().holdings.find(x => x.broker === f.broker && x.isin === f.isin)?.shares ?? 0)
+  + (f.old?.type === "Sell" && f.old.isin === f.isin && f.old.broker === f.broker ? f.old.shares : 0);
+
+function tradeView() {
+  const p = portfolio();
+  if (!p || !trade) return investmentsView();
+  const f = trade, plans = f.old ? [] : invest.plansDue(p);
+  const known = new Map();
+  for (const x of [...p.holdings].sort((a, b) => (b.open && b.broker === f.broker) - (a.open && a.broker === f.broker)))
+    if ((f.type !== "Sell" || (x.broker === f.broker && (x.open || x.isin === f.old?.isin))) && !known.has(x.isin)) known.set(x.isin, x.name);
+  if (f.isin && !known.has(f.isin)) f.isin = "";
+  const hint = h("p", { class: "quiet", id: "t-hint" });
+  const preview = () => {
+    const shares = Number(invest.parseShares(f.shares) ?? 0), cents = core.parseAmount(f.amount), price = f.other ? null : p.prices[f.isin];
+    hint.textContent = f.type === "Dividend" ? "" : [f.estimated && "The shares are only an estimate. Please correct them.",
+      shares && cents && `That is ${amountOf((cents + taxOf(f)) / 100 / shares)} per share.`, price && `Last known price: ${amountOf(price.value)} on ${shortDay(price.time)}.`,
+      f.type === "Sell" && f.isin && `You hold ${sharesText(heldShares(f))} shares.`].filter(Boolean).join(" ");
+  };
+  const text = (label, name, props = {}) => h("label", {}, h("span", {}, label), h("input", { id: "t-" + name, value: f[name], autocomplete: "off", ...props,
+    oninput: e => { f[name] = e.target.value; if (name === "shares") f.estimated = false; preview(); } }));
+  const view = [
+    h("h1", {}, f.old ? "Change trade" : "New trade"),
+    plans.length > 0 && h("div", { class: "chips" }, plans.map(d => h("button", { onclick: () => {
+      trade = { ...newTrade(), broker: d.broker, isin: d.isin, date: d.due > today() ? today() : d.due, amount: d.amount.toFixed(2), plan: true, estimated: true,
+        shares: d.price ? (d.amount / d.price).toFixed(6).replace(".", (1.5).toLocaleString()[1]) : "" };
+      render();
+    } }, `${d.name}, ${amountOf(d.amount)}, due about ${shortDay(d.due)}`))),
+    h("div", { class: "segments" }, Object.entries(TRADES).map(([t, label]) => h("button", { "aria-pressed": f.type === t, onclick: () => { f.type = t; if (t === "Sell") f.other = false; render(); } }, label))),
+    h("div", { class: "card" },
+      h("label", {}, h("span", {}, "Broker"), h("select", { id: "t-broker", onchange: e => { f.broker = e.target.value; render(); } }, Object.keys(p.last).sort().map(b => h("option", { value: b, selected: b === f.broker }, b)))),
+      h("label", {}, h("span", {}, "Security"), h("select", { id: "t-isin", onchange: e => { f.other = e.target.value === "\n"; f.isin = f.other ? "" : e.target.value; render(); } },
+        h("option", { value: "", selected: !f.isin && !f.other }, "–"), [...known].sort((a, b) => a[1].localeCompare(b[1])).map(([isin, name]) => h("option", { value: isin, selected: isin === f.isin }, name)),
+        f.type !== "Sell" && h("option", { value: "\n", selected: f.other }, "＋ Another security…"))),
+      f.other && [text("ISIN", "otherIsin", { autocapitalize: "characters", placeholder: "DE0007164600" }), text("Name", "otherName")],
+      text("Date", "date", { type: "date" }),
+      f.type !== "Dividend" && text("Shares", "shares", { inputMode: "decimal" }),
+      text(f.type === "Buy" ? "Total paid" : "Received", "amount", { inputMode: "decimal", placeholder: "0,00" }),
+      f.type === "Sell" && text("Tax withheld", "tax", { inputMode: "decimal", placeholder: "optional" }),
+      f.type === "Buy" && h("label", { class: "check" }, h("span", {}, "Savings plan, collected from my bank account"), h("input", { type: "checkbox", id: "t-plan", checked: f.plan, onchange: e => { f.plan = e.target.checked; } }))),
+    hint,
+    h("button", { class: "primary", id: "t-save", onclick: guard(saveTrade) }, "Save"),
+    h("button", { class: "wide", onclick: () => { trade = null; show("investments"); } }, "Cancel"),
+    f.old && h("button", { class: "wide link bad", onclick: guard(() => removeTrade(f.old)) }, "Delete trade"),
+  ];
+  preview();
+  return view;
+}
+
+const taxOf = f => (f.type === "Sell" ? core.parseAmount(f.tax) ?? 0 : 0);
+
+async function saveTrade() {
+  const f = trade, p = portfolio(), until = p.last[f.broker].slice(0, 10), isin = f.other ? f.otherIsin.replace(/\s/g, "").toUpperCase() : f.isin;
+  const name = f.other ? f.otherName.trim() : p.holdings.find(x => x.isin === isin)?.name, shares = f.type === "Dividend" ? "0" : invest.parseShares(f.shares), cents = core.parseAmount(f.amount);
+  const problem = !isin && !f.other ? "Choose a security" : !invest.isIsin(isin) ? "Please check the ISIN for typing mistakes" : !name ? "Enter a name"
+    : !/^\d{4}-\d\d-\d\d$/.test(f.date) ? "Choose a date" : f.date > today() ? "The date is in the future" : f.date < until ? `Your ${f.broker} export already covers this day, up to ${shortDay(until)}`
+    : !shares ? "Enter the number of shares, such as 10 or 1,554533" : !cents ? "Enter the amount, such as 125,00" : f.type === "Sell" && f.tax.trim() && core.parseAmount(f.tax) === null ? "Enter the tax as an amount, or leave it empty"
+    : f.type === "Sell" && Number(shares) > heldShares(f) + 0.0000005 ? `You hold only ${sharesText(heldShares(f))} shares there` : null;
+  if (problem) return toast(problem);
+  const t = { broker: f.broker, date: f.date, type: f.type, isin, name, shares, cents, taxCents: taxOf(f), plan: f.type === "Buy" && f.plan,
+    known: f.old?.broker === f.broker ? f.old.known : p.last[f.broker], entered: f.old?.entered ?? `${today()}T${new Date().toTimeString().slice(0, 8)}` };
+  const id = f.old?.id ?? crypto.randomUUID(), record = invest.record(t), each = (cents + t.taxCents) / 100 / Number(shares), last = p.prices[isin]?.value;
+  const typed = { ...t, id, shares: Number(shares), amount: cents / 100, tax: t.taxCents / 100 };
+  if (invest.portfolio(meta.investments, [...p.lines.map(l => l.trade).filter(x => x.id !== id), typed]).oversold) return toast("That does not fit: more shares would be sold than you held at that time");
+  const same = p.moves.find(m => m.own !== id && invest.matches(typed, m));
+  const doubts = [f.estimated && "The number of shares is still the estimate.", same && `The same trade is already there on ${shortDay(same.date)}.`,
+    f.type !== "Dividend" && last && (each / last < 0.6 || each / last > 1.7) && `${amountOf(each)} per share is far from the last known price.`].filter(Boolean);
+  const key = JSON.stringify([record, doubts]);
+  if (doubts.length && f.confirmed !== key) { f.confirmed = key; return toast(`${doubts.join(" ")} If it is right, tap Save again.`); }
+  $("t-save").disabled = true; // a double tap must not save twice
+  let before;
+  try { before = await putRecord(`own|${id}`, record); } catch (e) { $("t-save").disabled = false; throw e; }
+  trade = null;
+  show("investments");
+  toast("Trade saved", "Undo", guard(async () => { await putRecord(`own|${id}`, before ?? null); trade = null; show("investments"); }));
 }
 
 // ---- backup ----
@@ -603,7 +761,7 @@ async function autoSync() {
     if (!meta.file || await meta.file.queryPermission({ mode: "readwrite" }) !== "granted") return;
     arrived = await sync();
   }
-  if (view === "add" ? arrived && !form?.amount && !form?.original : !opened && !correcting && view !== "backup") render();
+  if (view === "add" ? arrived && !form?.amount && !form?.original : !opened && !correcting && !trade && view !== "backup") render();
   else navigation();
   if (arrived) toast(`Changes from other devices: ${arrived}`);
 }
@@ -694,7 +852,7 @@ async function watchForUpdates() {
   workers.addEventListener("controllerchange", () => {
     if (!updating) return;
     updateReady = true;
-    if (!opened && !form?.amount && !form?.original && !correcting && view !== "history" && !document.activeElement?.matches("input")) render();
+    if (!opened && !form?.amount && !form?.original && !correcting && !trade && view !== "history" && !document.activeElement?.matches("input")) render();
   });
   const registration = await workers.register("sw.js");
   document.addEventListener("visibilitychange", () => { if (!document.hidden) registration.update().catch(() => {}); });
@@ -702,11 +860,12 @@ async function watchForUpdates() {
 
 // ---- frame ----
 
-const VIEWS = { add: ["Add", addView], history: ["History", historyView], reports: ["Reports", reportsView], accounts: ["Accounts", accountsView], backup: ["Backup", backupView], about: [null, aboutView] };
+const VIEWS = { add: ["Add", addView], history: ["History", historyView], reports: ["Reports", reportsView], accounts: ["Accounts", accountsView], backup: ["Backup", backupView], about: [null, aboutView], investments: [null, investmentsView], trade: [null, tradeView] };
 
 function show(name, keepOpened = false) {
   if (!keepOpened) opened = null;
   correcting = null;
+  if (name !== "trade") trade = null;
   if (name !== "add" && form?.original) form = null;
   if (name === "reports" && view !== "history") period = openCategory = null; // coming back from the entries keeps the place
   view = name;
