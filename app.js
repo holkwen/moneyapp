@@ -3,7 +3,7 @@ import * as store from "./store.js";
 
 let entries = [];
 // changes: entries changed since the last backup. tested: a backup made with this password was opened again.
-let meta = { currency: "EUR", changes: 0, lastBackup: null, key: null, tested: false, deleted: {}, file: null, remote: null };
+let meta = { currency: "EUR", changes: 0, lastBackup: null, key: null, tested: false, deleted: {}, file: null, remote: null, categories: {}, language: "" };
 const FILE = "money.moneyapp"; // the same name everywhere; devices merge into it
 let view = "add", form, search = "", limit = 100, opened = null, correcting = null; // the account whose balance is being corrected
 
@@ -39,7 +39,15 @@ const guard = f => async (...args) => {
 
 // ---- data changes ----
 
-const data = () => ({ schema: 1, currency: meta.currency, entries, deleted: meta.deleted });
+const data = () => core.bundle(meta.currency, entries, meta.deleted, meta.categories);
+
+/** The names shown for categories, worked out again only when something changed. */
+let shown = {};
+function names() {
+  if (shown.entries !== entries || shown.categories !== meta.categories || shown.language !== meta.language)
+    shown = { entries, categories: meta.categories, language: meta.language, ...core.labels(entries, meta.categories, meta.language) };
+  return shown;
+}
 
 // Changes run one after another, so a sync can never overwrite an entry saved at the same moment.
 let queue = Promise.resolve();
@@ -63,7 +71,7 @@ const remove = entry => serial(async () => {
   changed();
 });
 async function setAll(d, change, keepForm = false) {
-  const next = { ...meta, currency: d.currency, deleted: d.deleted, ...change };
+  const next = { ...meta, currency: d.currency, deleted: d.deleted, categories: d.categories ?? {}, ...change };
   await store.replaceAll(d.entries, next);
   [entries, meta, form] = [d.entries, next, keepForm ? form : null];
 }
@@ -80,7 +88,6 @@ const TYPES = ["expense", "income", "transfer"];
 const typeOf = e => (e.from && e.to ? "transfer" : e.from ? "expense" : "income");
 const ofType = type => entries.filter(e => !e.opening && typeOf(e) === type);
 const accounts = () => [...core.balances(entries).keys()].sort((a, b) => a.localeCompare(b));
-const unique = list => [...new Set(list)].filter(Boolean).sort((a, b) => a.localeCompare(b));
 
 function mostCommon(list) {
   const counts = new Map();
@@ -98,7 +105,7 @@ function newForm(type = "expense") {
   const transfer = type === "transfer" ? used : [];
   return {
     type, amount: "", date: today(), note: "",
-    category: mostCommon(transfer.map(e => e.category))[0] ?? "", subcategory: mostCommon(transfer.map(e => e.subcategory))[0] ?? "",
+    category: mostCommon(transfer.map(e => e.category))[0] ?? (type === "transfer" ? core.choices([], meta.categories, type)[0] : "") ?? "", subcategory: mostCommon(transfer.map(e => e.subcategory))[0] ?? "",
     from: type === "income" ? "" : mostCommon(used.map(e => e.from))[0] ?? accounts()[0] ?? "",
     to: type === "expense" ? "" : mostCommon(used.map(e => e.to))[0] ?? accounts()[0] ?? "",
   };
@@ -110,7 +117,7 @@ function edit(entry) {
 }
 
 /** A list of known values that can also take a new one. */
-function choice(label, name, options, allowNew = true) {
+function choice(label, name, options, allowNew = true, text = x => x) {
   if (form.adding === name)
     return h("label", {}, h("span", {}, label), h("input", {
       value: form[name], placeholder: "New name", autocapitalize: "sentences", id: "f-" + name, oninput: e => { form[name] = e.target.value; },
@@ -125,7 +132,7 @@ function choice(label, name, options, allowNew = true) {
       if (form.adding === name) $("f-" + name).focus();
     },
   }, h("option", { value: "", selected: !form[name] }, "–"),
-    all.map(x => h("option", { value: x, selected: x === form[name] }, x)),
+    all.map(x => [x, text(x)]).sort((a, b) => a[1].localeCompare(b[1])).map(([x, t]) => h("option", { value: x, selected: x === form[name] }, t)),
     allowNew && h("option", { value: "\n" }, "＋ New…")));
 }
 
@@ -135,7 +142,8 @@ function addView() {
   const f = form, known = ofType(f.type);
   const saveText = () => { const c = core.parseAmount(f.amount); return `Save${c ? " " + money(c) : ""}`; };
   const saveButton = h("button", { class: "primary", type: "button", id: "save", onclick: guard(saveForm) }, saveText());
-  const quick = f.original || f.type === "transfer" ? [] : mostCommon(recent(f.type).map(e => e.category + "\n" + e.subcategory)).slice(0, 8);
+  const quick = f.original || f.type === "transfer" ? [] : mostCommon(recent(f.type).map(e => e.category + "\n" + e.subcategory))
+    .filter(q => !meta.categories[q]?.hidden && !meta.categories[q.split("\n")[0]]?.hidden).slice(0, 8);
 
   return [
     h("h1", {}, f.original ? "Edit entry" : "New entry"),
@@ -162,11 +170,11 @@ function addView() {
           Object.assign(f, { category, subcategory, adding: null, [side]: usual ?? f[side] });
           render();
         },
-      }, subcategory || category);
+      }, subcategory ? names().subcategory(category, subcategory) : names().category(category));
     })),
     h("div", { class: "card" },
-      choice("Category", "category", unique(known.map(e => e.category))),
-      choice("Subcategory", "subcategory", unique(known.filter(e => e.category === f.category).map(e => e.subcategory))),
+      choice("Category", "category", core.choices(known, meta.categories, f.type), true, names().category),
+      choice("Subcategory", "subcategory", core.choices(known, meta.categories, f.type, f.category), true, x => names().subcategory(f.category, x)),
       f.type !== "income" && choice(f.type === "transfer" ? "From" : "Account", "from", accounts(), false),
       f.type !== "expense" && choice(f.type === "transfer" ? "To" : "Account", "to", accounts(), false),
       h("label", {}, h("span", {}, "Date"), h("input", { type: "date", id: "f-date", value: f.date, oninput: e => { f.date = e.target.value; } })),
@@ -191,11 +199,11 @@ async function saveForm() {
     : f.type !== "income" && !f.from || f.type !== "expense" && !f.to ? "Choose an account"
     : f.type === "transfer" && f.from === f.to ? "Choose two different accounts" : !/^\d{4}-\d\d-\d\d$/.test(f.date) ? "Choose a date" : null;
   if (problem) { toast(problem); return; }
-  const now = new Date(), old = f.original;
+  const now = new Date(), old = f.original, category = names().categoryKey(clean(f.category)); // a typed name may already exist
   const entry = {
     id: old?.id ?? crypto.randomUUID(), n: old?.n ?? nextNumber(), date: f.date,
     time: old ? old.time : f.date === today(now) ? `${pad(now.getHours())}:${pad(now.getMinutes())}` : "",
-    cents, category: clean(f.category), subcategory: clean(f.subcategory),
+    cents, category, subcategory: names().subcategoryKey(category, clean(f.subcategory)),
     from: f.type === "income" ? "" : f.from, to: f.type === "expense" ? "" : f.to, note: clean(f.note), modified: old?.modified ?? "",
   };
   $("save").disabled = true; // a double tap must not save twice
@@ -216,17 +224,18 @@ function backupReminder() {
 
 function historyView() {
   const list = h("div");
+  const label = names(), category = e => label.category(e.category), subcategory = e => label.subcategory(e.category, e.subcategory);
   const fill = () => {
     const words = search.toLocaleLowerCase().split(/\s+/).filter(Boolean);
     const found = entries.filter(e => !e.opening && words.every(w =>
-      [e.category, e.subcategory, e.from, e.to, e.note, e.date, (e.cents / 100).toFixed(2), (e.cents / 100).toFixed(2).replace(".", ",")].some(x => x.toLocaleLowerCase().includes(w))))
+      [category(e), subcategory(e), e.category, e.subcategory, e.from, e.to, e.note, e.date, (e.cents / 100).toFixed(2), (e.cents / 100).toFixed(2).replace(".", ",")].some(x => x.toLocaleLowerCase().includes(w))))
       .sort(core.newestFirst);
     const cards = new Map();
     for (const e of found.slice(0, limit)) {
       if (!cards.has(e.date)) cards.set(e.date, h("div", { class: "card" }, h("h2", {}, day(e.date))));
       const out = e.from && !e.to, transfer = e.from && e.to;
       cards.get(e.date).append(h("button", { class: "row", onclick: () => edit(e) },
-        h("span", {}, e.subcategory || e.category, h("small", {}, [e.category, transfer ? `${e.from} → ${e.to}` : e.from || e.to, e.note].filter(Boolean).join(" · "))),
+        h("span", {}, subcategory(e) || category(e), h("small", {}, [category(e), transfer ? `${e.from} → ${e.to}` : e.from || e.to, e.note].filter(Boolean).join(" · "))),
         h("span", { class: "num" + (out || transfer ? "" : " good") }, (out ? "−" : transfer ? "" : "+") + money(e.cents))));
     }
     list.replaceChildren(h("p", { class: "quiet" }, `${found.length.toLocaleString()} entries`), ...cards.values(),
@@ -251,12 +260,12 @@ function reportsView() {
   const dates = entries.filter(e => !e.opening).map(e => e.date), current = now.slice(0, period.length);
   const first = dates.reduce((a, b) => (b < a ? b : a), now).slice(0, period.length), last = dates.reduce((a, b) => (b > a ? b : a), now).slice(0, period.length);
   const go = p => { period = p; openCategory = null; render(); };
-  const t = core.totals(entries, period), saved = t.income - t.expense;
+  const t = core.totals(entries, period, meta.categories), saved = t.income - t.expense;
   const row = (name, cents, cls = "", note) => h("div", { class: "row" }, h("span", {}, name, note && h("small", {}, note)), h("span", { class: "num " + cls }, money(cents)));
 
   // twelve columns ending with the chosen month, or the months of the chosen year; a tap opens that month
   const end = yearly ? period + "-12" : period;
-  const months = Array.from({ length: 12 }, (_, i) => core.shift(end, i - 11)).map(m => ({ m, cents: core.totals(entries, m).expense }));
+  const months = Array.from({ length: 12 }, (_, i) => core.shift(end, i - 11)).map(m => ({ m, cents: core.totals(entries, m, meta.categories).expense }));
   const top = Math.max(1, ...months.map(x => x.cents));
   const chart = h("div", { class: "columns" }, months.map(({ m, cents }) => h("button", {
     "aria-label": `${periodName(m)}: ${money(cents)}`, title: `${periodName(m)}: ${money(cents)}`, "aria-current": m === period ? "true" : "false", disabled: m > last.slice(0, 4) + "-12" || m > now.slice(0, 7) && !cents,
@@ -265,15 +274,16 @@ function reportsView() {
     h("small", {}, new Date(m + "-15T12:00").toLocaleDateString(undefined, { month: "narrow" })))));
   const known = months.filter(x => x.m >= first.slice(0, 4) && x.m < now.slice(0, 7) && x.cents), average = known.reduce((s, x) => s + x.cents, 0) / (known.length || 1);
 
-  const groups = core.spending(entries, period), most = Math.max(1, groups[0]?.cents ?? 0);
+  const groups = core.spending(entries, period, undefined, meta.categories), most = Math.max(1, groups[0]?.cents ?? 0);
+  const label = (g, inner) => (inner ? names().subcategory(openCategory, g.name) : names().category(g.name));
   const bar = (g, inner) => h("button", {
     class: "bar" + (inner ? " inner" : ""), "aria-expanded": !inner && g.name === openCategory ? "true" : "false",
     onclick: () => {
-      if (inner) { search = [period, openCategory, g.name].join(" ").trim(); limit = 100; return show("history"); }
+      if (inner) { search = [period, names().category(openCategory), label(g, true)].join(" ").trim(); limit = 100; return show("history"); }
       openCategory = openCategory === g.name ? null : g.name;
       render();
     },
-  }, h("span", {}, g.name || "–"), h("span", { class: "num" }, whole(g.cents)), h("span", { class: "track" }, h("i", { style: `width: ${Math.max(0, g.cents) / most * 100}%` })));
+  }, h("span", {}, label(g, inner) || "–"), h("span", { class: "num" }, whole(g.cents)), h("span", { class: "track" }, h("i", { style: `width: ${Math.max(0, g.cents) / most * 100}%` })));
 
   return [h("h1", {}, "Reports"),
     h("div", { class: "segments" }, [["Month", false], ["Year", true]].map(([label, y]) => h("button", {
@@ -286,14 +296,14 @@ function reportsView() {
     h("div", { class: "card" }, h("h2", {}, yearly ? `Expenses by month in ${period}` : "Expenses, last 12 months"), chart,
       known.length > 1 && h("p", { class: "quiet" }, `Average of complete months: ${whole(average)}. Tap a month to open it.`)),
     h("div", { class: "card" }, h("h2", {}, "Expenses by category"),
-      groups.length ? groups.map(g => [bar(g), g.name === openCategory && core.spending(entries, period, g.name).map(s => bar(s, true))]).flat(2) : h("p", { class: "quiet" }, "No expenses in this period."))];
+      groups.length ? groups.map(g => [bar(g), g.name === openCategory && core.spending(entries, period, g.name, meta.categories).map(s => bar(s, true))]).flat(2) : h("p", { class: "quiet" }, "No expenses in this period."))];
 }
 
 // ---- accounts ----
 
 function accountsView() {
   const all = [...core.balances(entries)].sort((a, b) => b[1] - a[1]);
-  const month = today().slice(0, 7), t = core.totals(entries, month);
+  const month = today().slice(0, 7), t = core.totals(entries, month, meta.categories);
   const row = (name, cents, strong) => h("div", { class: "row" }, h(strong ? "b" : "span", {}, name), h(strong ? "b" : "span", { class: "num" + (cents < 0 ? " bad" : "") }, money(cents)));
   if (correcting && all.some(([n]) => n === correcting)) return correctView(correcting, all.find(([n]) => n === correcting)[1]);
   const name = h("input", { placeholder: "Name", "aria-label": "Account name", id: "account-name" });
@@ -411,6 +421,9 @@ function backupView() {
       : h("button", { class: "primary", onclick: guard(saveCopy) }, "Download file"),
       filePicker("Check or merge a file", openBackup)) : passwordCard(),
     meta.key && remoteCard(),
+    Object.keys(meta.categories).length > 0 && h("div", { class: "card" }, h("label", {}, h("span", {}, "Category names"), h("select", {
+      id: "language", onchange: guard(async e => { const language = e.target.value; await serial(() => setMeta({ language })); render(); }),
+    }, core.LANGUAGES.map(([code, name]) => h("option", { value: code, selected: code === meta.language }, name))))),
     h("div", { class: "card" }, h("h2", {}, "Bring in data"), !meta.key && filePicker("Restore a backup", openBackup), importer()),
     meta.key && h("details", { class: "card" }, h("summary", {}, "Change backup password"), h("p", { class: "quiet" }, "Older backups still need the old password."), passwordForm()),
     aboutLink(),

@@ -28,6 +28,29 @@ for (const [account, target] of [["Cash", 5000], ["Cash", -100], ["Bank", 0], ["
   assert.equal(fixed.id, account === "Cash" ? "e1" : "new");
 }
 
+// groups decide what counts, names are only shown
+const cat = (group, names = {}, more = {}) => ({ group, names, hidden: false, modified: "2026-12-19T10:00:01.000Z", ...more });
+const categories = { "Питание": cat("expense", { en: "Food", de: "Essen" }), "Питание\nХлеб": cat("", { en: "Bread" }), [core.INVESTMENT]: cat("expense"), "Wages": cat("income"), "Old": cat("expense", {}, { hidden: true }), "Еда": cat("", { en: "Food" }) };
+assert.deepEqual(core.totals(sample.entries, "", categories), { income: 0, expense: 3300, investment: 0 }, "the group wins over the name");
+assert.equal(core.kindOf(entry(9, 1, "Питание", "", "Cash"), categories), "refund");
+for (const [from, to] of [["Cash", ""], ["", "Cash"]]) assert.deepEqual(core.totals([entry(9, 1, "Fix", from, to)], "", { Fix: cat("correction") }), { income: 0, expense: 0, investment: 0 });
+assert.equal(core.kindOf(entry(9, 1, "Питание", "", "Cash")), "income", "without a group the direction decides");
+const en = core.labels(sample.entries, categories, "en"), plain = core.labels(sample.entries, categories);
+assert.deepEqual([en.category("Еда"), en.category("Питание"), en.subcategory("Питание", "Хлеб"), en.category("Перевод"), plain.category("Питание")], ["Food", "Food (Питание)", "Bread", "Перевод", "Питание"]);
+assert.deepEqual([en.categoryKey("Food (Питание)"), en.categoryKey("Food"), en.subcategoryKey("Питание", "Bread"), en.categoryKey("New")], ["Питание", "Еда", "Хлеб", "New"]);
+assert.deepEqual(core.choices([], categories, "expense").sort(), [core.INVESTMENT, "Питание"].sort(), "no hidden ones");
+assert.deepEqual([core.choices([], categories, "income"), core.choices([], categories, "expense", "Питание")], [["Wages"], ["Хлеб"]]);
+const named = { ...sample, schema: 2, categories }, renamed = { ...named, categories: { ...categories, "Wages": cat("income", { "": "Pay" }, { modified: "2026-12-19T10:00:02.000Z" }) } };
+core.checkData(named);
+assert.throws(() => core.checkData({ ...named, categories: { x: cat("nonsense") } }), /not valid/);
+assert.throws(() => core.checkData({ ...named, schema: 3 }), /newer version/);
+assert.deepEqual(core.merge(named, renamed), core.merge(renamed, named));
+assert.equal(core.merge(named, renamed).categories.Wages.names[""], "Pay", "later name wins");
+assert.deepEqual(core.merge(sample, named).categories, categories, "a device without categories gets them");
+assert.equal(core.merge(sample, sample).schema, 1);
+assert.deepEqual([core.differences(named, sample), core.differences(sample, named), core.differences(renamed, named)], [6, 0, 1]);
+assert.deepEqual(core.replacement(named, sample).categories, categories, "importing again keeps the categories");
+
 const key = await core.deriveKey("correct horse battery");
 const text = await core.encryptBackup(sample, key);
 const open = async (t, password = "correct horse battery") => {
@@ -35,6 +58,7 @@ const open = async (t, password = "correct horse battery") => {
   return core.decryptBackup(b, await core.deriveKey(password, b.salt, b.iterations));
 };
 assert.deepEqual(await open(text), sample);
+assert.deepEqual(await open(await core.encryptBackup(named, key)), named);
 assert.ok(!text.includes("Cash"), "nothing readable in the file");
 assert.notEqual(JSON.parse(await core.encryptBackup(sample, key)).iv, JSON.parse(text).iv, "a new iv every time");
 await assert.rejects(open(text, "wrong password"), /Wrong password/);

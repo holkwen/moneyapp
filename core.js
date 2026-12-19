@@ -2,18 +2,78 @@
 // An entry: { id, n, date: "YYYY-MM-DD", time: "HH:MM" | "", cents, category, subcategory, from, to, note, modified }
 // Money leaves `from` and arrives in `to`. Both set = transfer. Opening balances also have opening: true.
 
+// Groups of categories that have none in the file yet. Such names come from imported AndroMoney data.
 export const REFUND = "Возврат", INVESTMENT = "Инвестиции";
 export const ITERATIONS = 600_000;
 const FORMAT = "moneyapp-backup";
 
 // ---- rules (the Windows viewer uses the same ones) ----
 
-export function kindOf(e) {
+/**
+ * What an entry counts as. The category's group decides, never its name; without a group, the direction of the money does.
+ * Money that comes back in an expense category is a refund; interest and dividends in an investment category are income.
+ */
+export function kindOf(e, categories = {}) {
   if (e.opening) return "opening";
   if (e.from && e.to) return "transfer";
-  if (e.from) return e.category === INVESTMENT ? "investment" : "expense";
-  return e.category === REFUND ? "refund" : "income";
+  const group = groupOf(e.category, categories);
+  if (group === "correction") return "correction"; // changes the balance, but is neither income nor an expense
+  if (e.from) return group === "investment" ? "investment" : "expense";
+  return group === "refund" || group === "expense" ? "refund" : "income";
 }
+
+// ---- categories ----
+// Entries keep the name a category was created with. `categories` maps it, or "category\nsubcategory", to
+// { group, names, hidden, modified }: names[""] is a new name, names.en and names.de are translations.
+
+export const GROUPS = ["expense", "income", "transfer", "investment", "refund", "correction"];
+export const LANGUAGES = [["", "As entered"], ["en", "English"], ["de", "Deutsch"]];
+const FITTING = { expense: ["expense", "investment", "correction"], income: ["income", "refund", "investment", "correction"], transfer: ["transfer"] };
+
+export const groupOf = (category, categories = {}) =>
+  categories[category]?.group || (category === REFUND ? "refund" : category === INVESTMENT ? "investment" : "");
+
+/** The categories, or the subcategories of one, to offer for "expense", "income" or "transfer". `used` are the entries of that type. */
+export function choices(used, categories, type, category) {
+  const inner = category !== undefined, prefix = category + "\n";
+  const defined = Object.keys(categories).filter(k => (inner ? k.startsWith(prefix) : !k.includes("\n") && FITTING[type].includes(groupOf(k, categories))));
+  const names = inner ? [...used.filter(e => e.category === category).map(e => e.subcategory), ...defined.map(k => k.slice(prefix.length))]
+    : [...used.map(e => e.category), ...defined];
+  return [...new Set(names)].filter(n => n && !categories[inner ? prefix + n : n]?.hidden);
+}
+
+/** The names to show in a language. Two different categories never get the same name. */
+export function labels(entries, categories, language = "") {
+  const all = new Map([["", new Set()]]); // category -> its subcategories; "" holds the categories
+  const note = (category, subcategory) => {
+    if (category) all.get("").add(category);
+    if (!all.has(category)) all.set(category, new Set());
+    if (category && subcategory) all.get(category).add(subcategory);
+  };
+  for (const e of entries) note(e.category, e.subcategory);
+  for (const k of Object.keys(categories)) note(...k.split("\n"));
+  const shown = new Map();
+  for (const [parent, keys] of all) {
+    const names = new Map(), taken = new Set();
+    const wanted = k => { const n = categories[parent ? `${parent}\n${k}` : k]?.names ?? {}; return n[language] || n[""] || k; };
+    for (const k of [...keys].sort((a, b) => (wanted(b) === b) - (wanted(a) === a) || (a < b ? -1 : 1))) {
+      const name = taken.has(wanted(k)) ? `${wanted(k)} (${k})` : wanted(k);
+      taken.add(name);
+      names.set(k, name);
+    }
+    shown.set(parent, names);
+  }
+  const key = (parent, text) => { // of a typed name
+    const names = shown.get(parent) ?? new Map();
+    return names.has(text) ? text : [...names].find(([, name]) => name === text)?.[0] ?? text;
+  };
+  return {
+    category: k => shown.get("").get(k) ?? k, subcategory: (category, k) => shown.get(category)?.get(k) ?? k,
+    categoryKey: text => key("", text), subcategoryKey: (category, text) => key(category, text),
+  };
+}
+
+const canonicalCategory = c => JSON.stringify([c.group, Object.entries(c.names).sort(([a], [b]) => (a < b ? -1 : 1)), !!c.hidden, c.modified]);
 
 export function balances(entries) {
   const result = new Map();
@@ -35,11 +95,11 @@ export function openingFor(entries, account, target) {
 }
 
 /** Totals for dates starting with the prefix, such as "2026-12". Refunds reduce expenses. */
-export function totals(entries, prefix = "") {
+export function totals(entries, prefix = "", categories = {}) {
   const t = { income: 0, expense: 0, investment: 0 };
   for (const e of entries) {
     if (e.opening || !e.date.startsWith(prefix)) continue;
-    const kind = kindOf(e);
+    const kind = kindOf(e, categories);
     if (kind === "refund") t.expense -= e.cents;
     else if (kind in t) t[kind] += e.cents;
   }
@@ -47,11 +107,11 @@ export function totals(entries, prefix = "") {
 }
 
 /** Expenses by category for dates starting with the prefix, refunds deducted, largest first. */
-export function spending(entries, prefix, category) {
+export function spending(entries, prefix, category, categories = {}) {
   const groups = new Map();
   for (const e of entries) {
     if (e.opening || !e.date.startsWith(prefix)) continue;
-    const kind = kindOf(e), key = category === undefined ? e.category : e.subcategory;
+    const kind = kindOf(e, categories), key = category === undefined ? e.category : e.subcategory;
     if ((kind !== "expense" && kind !== "refund") || (category !== undefined && e.category !== category)) continue;
     const g = groups.get(key) ?? { name: key, cents: 0, count: 0 };
     g.cents += kind === "refund" ? -e.cents : e.cents;
@@ -140,7 +200,11 @@ export function fromAndroMoney(text) {
 }
 
 // ---- merging files from several devices ----
-// Data is { schema, currency, entries, deleted }, where deleted maps an entry id to the time it was deleted.
+// Data is { schema, currency, entries, deleted, categories }, where deleted maps an entry id to the time it was deleted.
+// categories exists only in schema 2. Versions of the app that do not know it refuse the file instead of dropping them.
+
+export const bundle = (currency, entries, deleted, categories = {}) =>
+  Object.keys(categories).length ? { schema: 2, currency, entries, deleted, categories } : { schema: 1, currency, entries, deleted };
 
 /** The current time, but always later than the change it replaces, even if this device's clock is behind. */
 export function stamp(previous = "") {
@@ -161,23 +225,30 @@ export function merge(a, b) {
   }
   const entries = [...byId.values()].filter(e => !(deleted[e.id] >= e.modified));
   for (const e of entries) delete deleted[e.id];
-  return { schema: 1, currency: a.currency, entries, deleted };
+  const categories = { ...a.categories };
+  for (const [k, c] of Object.entries(b.categories ?? {})) {
+    const old = categories[k];
+    if (!old || c.modified > old.modified || (c.modified === old.modified && canonicalCategory(c) > canonicalCategory(old))) categories[k] = c;
+  }
+  return bundle(a.currency, entries, deleted, categories);
 }
 
-/** How many entries or deletions in `data` are missing from `file` or different there. */
+/** How many entries, deletions or categories in `data` are missing from `file` or different there. */
 export function differences(data, file) {
   const known = new Map(file.entries.map(e => [e.id, canonical(e)]));
   return data.entries.filter(e => known.get(e.id) !== canonical(e)).length
-    + Object.keys(data.deleted).filter(id => data.deleted[id] !== file.deleted[id]).length;
+    + Object.keys(data.deleted).filter(id => data.deleted[id] !== file.deleted[id]).length
+    + Object.entries(data.categories ?? {}).filter(([k, c]) => !file.categories?.[k] || canonicalCategory(c) !== canonicalCategory(file.categories[k])).length;
 }
 
-/** Makes `next` win over `current` in every later merge, including what it no longer contains. */
+/** Makes `next` win over `current` in every later merge, including entries it no longer contains. Categories it does not know are kept. */
 export function replacement(current, next) {
   if (!current.entries.length) return next;
-  const latest = [...current.entries, ...next.entries].reduce((m, e) => (e.modified > m ? e.modified : m), ""), now = stamp(latest);
+  const latest = [...current.entries, ...next.entries, ...Object.values(current.categories ?? {}), ...Object.values(next.categories ?? {})].reduce((m, e) => (e.modified > m ? e.modified : m), ""), now = stamp(latest);
   const keep = new Set(next.entries.map(e => e.id));
   const gone = [...current.entries.map(e => e.id), ...Object.keys(current.deleted)].filter(id => !keep.has(id));
-  return { ...next, entries: next.entries.map(e => ({ ...e, modified: now })), deleted: { ...next.deleted, ...Object.fromEntries(gone.map(id => [id, now])) } };
+  const categories = { ...current.categories, ...Object.fromEntries(Object.entries(next.categories ?? {}).map(([k, c]) => [k, { ...c, modified: now }])) };
+  return bundle(next.currency, next.entries.map(e => ({ ...e, modified: now })), { ...next.deleted, ...Object.fromEntries(gone.map(id => [id, now])) }, categories);
 }
 
 // ---- encrypted backups (described in FORMAT.md) ----
@@ -233,11 +304,14 @@ export async function decryptBackup(backup, { key }) {
 
 export function checkData(data) {
   const text = x => typeof x === "string";
-  const ok = data?.schema === 1 && text(data.currency) && Array.isArray(data.entries)
+  if (data?.schema > 2) throw new Error("This file was saved by a newer version of the app. Please update this one.");
+  const ok = (data?.schema === 1 || data?.schema === 2) && text(data.currency) && Array.isArray(data.entries)
     && new Set(data.entries.map(e => e.id)).size === data.entries.length
     && data.entries.every(e => text(e.id) && e.id && Number.isSafeInteger(e.n) && Number.isSafeInteger(e.cents) && e.cents >= 0
       && (e.opening ? e.date === "" : /^\d{4}-\d\d-\d\d$/.test(e.date)) && /^(\d\d:\d\d)?$/.test(e.time)
       && [e.category, e.subcategory, e.from, e.to, e.note, e.modified].every(text) && (e.from || e.to))
-    && data.deleted !== null && typeof data.deleted === "object" && Object.values(data.deleted).every(text);
+    && data.deleted !== null && typeof data.deleted === "object" && Object.values(data.deleted).every(text)
+    && (data.schema === 1 || (data.categories !== null && typeof data.categories === "object" && Object.entries(data.categories).every(([k, c]) =>
+      k && (c?.group === "" || GROUPS.includes(c?.group)) && text(c.modified) && c.names !== null && typeof c.names === "object" && Object.values(c.names).every(text))));
   if (!ok) throw new Error("The backup opened, but its contents are not valid.");
 }
