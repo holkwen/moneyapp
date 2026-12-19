@@ -76,3 +76,7 @@ Plain JavaScript without a build step. Node.js is only needed to run it locally,
 
 - Run locally: `node serve.mjs`, then open http://localhost:8080 (or `start.cmd` on Windows)
 - Test: `node test.mjs`
+
+## License
+
+[MIT](LICENSE)
