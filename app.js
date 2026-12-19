@@ -324,17 +324,19 @@ function remoteCard() {
     h("p", { class: "quiet" }, "On opening and after every change, this app syncs with the script in your Google account."),
     h("button", { class: "wide", onclick: guard(async () => { clearTimeout(timer); await running?.catch(() => {}); await setMeta({ remote: null }); syncError = ""; render(); toast("Automatic sync is off on this device"); }) }, "Turn off on this device"));
   const address = h("input", { type: "url", id: "sync-address", placeholder: "https://script.google.com/…/exec", autocomplete: "off", "aria-label": "Sync address" });
+  const secret = h("input", { type: "password", id: "sync-key", placeholder: "Access key", autocomplete: "off", "aria-label": "Access key" });
   return h("details", { class: "card" }, h("summary", {}, "Automatic sync"),
-    h("p", { class: "quiet" }, "Paste the address of the script in your Google account. How to set it up is described in the project's sync folder."),
+    h("p", { class: "quiet" }, "Paste the address of the script in your Google account and its access key. How to set it up is described in the project's sync folder."),
     h("form", { onsubmit: guard(async ev => {
       ev.preventDefault();
       const url = address.value.trim();
       if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) return toast("That is not a script address. It starts with https://script.google.com/macros/s/ and ends in /exec.");
+      if (secret.value.trim().length < 20) return toast("Enter the access key from the script properties");
       const button = ev.target.querySelector("button");
       button.disabled = true;
       button.textContent = "Connecting…";
-      try { const n = await remoteSync(url); toast(n ? `Connected. Changes from other devices: ${n}` : "Connected"); } finally { if (meta.remote) syncError &&= ""; render(); }
-    }) }, address, h("button", { class: "wide" }, "Connect")));
+      try { const n = await remoteSync(url, secret.value.trim()); toast(n ? `Connected. Changes from other devices: ${n}` : "Connected"); } finally { if (meta.remote) syncError &&= ""; render(); }
+    }) }, address, secret, h("button", { class: "wide" }, "Connect")));
 }
 
 const passwordCard = () => h("div", { class: "card" }, h("h2", {}, "Choose a backup password"),
@@ -432,12 +434,12 @@ async function callScript(url, body) {
 }
 
 /** Merges Drive's version into the app and saves ours if it lacks anything. Entries can be added while it runs. */
-async function exchange(url) {
+async function exchange(url, key) {
   let base = url === meta.remote?.url ? meta.remote.hash : "unknown", need = base !== "unknown" && meta.changes > 0, arrived = 0;
   for (let i = 0; i < 5; i++) {
     const included = meta.changes, text = need ? await core.encryptBackup(data(), meta.key) : undefined;
-    const reply = await callScript(url, { base, text });
-    const remote = { url, hash: reply.hash }, now = new Date().toISOString();
+    const reply = await callScript(url, { key, base, text });
+    const remote = { url, key, hash: reply.hash }, now = new Date().toISOString();
     base = reply.hash;
     copies = reply.copies ?? 1;
     if (reply.text === undefined) { // the file was as expected, and now holds our text if we sent one
@@ -465,8 +467,8 @@ async function exchange(url) {
   throw new Error("Another device keeps saving at the same moment. It will be tried again.");
 }
 
-function remoteSync(url = meta.remote.url) {
-  return running ??= exchange(url).then(n => { syncError = ""; return n; }, e => { syncError = e.message; throw e; }).finally(() => {
+function remoteSync(url = meta.remote.url, key = meta.remote?.key) {
+  return running ??= exchange(url, key).then(n => { syncError = ""; return n; }, e => { syncError = e.message; throw e; }).finally(() => {
     running = null;
     if (meta.changes && !syncError) changed(); // something was entered at the last moment
   });

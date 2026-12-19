@@ -5,19 +5,28 @@
 const FILE_NAME = "money.moneyapp";
 
 function doGet() {
-  return ContentService.createTextOutput("Money sync is running. Paste this page's address into the app.");
+  return ContentService.createTextOutput("Money sync is running.");
 }
 
 function doPost(e) {
   const lock = LockService.getScriptLock(); // one device at a time
   try {
+    const request = JSON.parse(e.postData.contents);
+    checkKey(request.key); // before anything touches Drive
     lock.waitLock(20000);
-    return reply(sync(JSON.parse(e.postData.contents)));
+    return reply(sync(request));
   } catch (error) {
     return reply({ error: String((error && error.message) || error) });
   } finally {
-    lock.releaseLock();
+    if (lock.hasLock()) lock.releaseLock();
   }
+}
+
+/** The key is kept in Project Settings > Script properties, never in this code. Without one, everything is refused. */
+function checkKey(key) {
+  const expected = (PropertiesService.getScriptProperties().getProperty("ACCESS_KEY") || "").trim();
+  if (expected.length < 20) throw new Error("ACCESS_KEY is not set in the script properties, or is shorter than 20 characters.");
+  if (typeof key !== "string" || hash(key) !== hash(expected)) throw new Error("The access key is missing or wrong.");
 }
 
 /**
