@@ -106,13 +106,13 @@ export function totals(entries, prefix = "", categories = {}) {
   return t;
 }
 
-/** Expenses by category for dates starting with the prefix, refunds deducted, largest first. */
-export function spending(entries, prefix, category, categories = {}) {
+/** Expenses by category for dates starting with the prefix, refunds deducted, largest first. With `income`, the income instead. */
+export function spending(entries, prefix, category, categories = {}, income = false) {
   const groups = new Map();
   for (const e of entries) {
     if (e.opening || !e.date.startsWith(prefix)) continue;
     const kind = kindOf(e, categories), key = category === undefined ? e.category : e.subcategory;
-    if ((kind !== "expense" && kind !== "refund") || (category !== undefined && e.category !== category)) continue;
+    if (!(income ? kind === "income" : kind === "expense" || kind === "refund") || (category !== undefined && e.category !== category)) continue;
     const g = groups.get(key) ?? { name: key, cents: 0, count: 0 };
     g.cents += kind === "refund" ? -e.cents : e.cents;
     g.count++;

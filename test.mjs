@@ -16,6 +16,11 @@ assert.deepEqual(core.totals(sample.entries, "2026-12"), { income: 200, expense:
 assert.deepEqual([...core.balances(sample.entries)], [["Cash", 4200], ["Bank", 2500]]);
 
 assert.deepEqual(core.spending(sample.entries, "2026-12"), [{ name: "Питание", cents: 3000, count: 1 }, { name: core.REFUND, cents: -500, count: 1 }]);
+{ // income by category adds up to the income
+  const income = core.spending(sample.entries, "2026", undefined, {}, true);
+  assert.equal(income.reduce((s, g) => s + g.cents, 0), core.totals(sample.entries, "2026").income);
+  assert.ok(income.every(g => g.name !== core.REFUND && g.cents > 0), "refunds are not income");
+}
 assert.equal(core.spending(sample.entries, "2026").reduce((s, g) => s + g.cents, 0), core.totals(sample.entries, "2026").expense);
 assert.deepEqual([core.shift("2026-12", 1), core.shift("2026-01", -1), core.shift("2026-03", -14), core.shift("2026", -1)], ["2027-01", "2025-12", "2025-01", "2025"]);
 

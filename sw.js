@@ -1,6 +1,6 @@
 // Keeps a copy of the app's files so it works offline. It never sees your entries.
 // Change VERSION whenever any file changes, or phones will keep the old one.
-const VERSION = "money-11";
+const VERSION = "money-12";
 const FILES = ["./", "app.css", "app.js", "core.js", "invest.js", "store.js", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", e => {

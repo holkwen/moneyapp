@@ -252,6 +252,8 @@ function historyView() {
 // ---- reports ----
 
 let period = null, openCategory = null; // "2026-12" or "2026"; the category shown in detail
+let topic = "expense"; // what the chart and the categories show: "expense", "income" or "saved"
+const TOPICS = { expense: "Expenses", income: "Income", saved: "Saved" };
 const periodName = p => p.length === 4 ? p : new Date(p + "-15T12:00").toLocaleDateString(undefined, { month: "long", year: "numeric" });
 const whole = cents => (cents / 100).toLocaleString(undefined, { style: "currency", currency: meta.currency, maximumFractionDigits: 0 });
 
@@ -266,16 +268,22 @@ function reportsView() {
 
   // twelve columns ending with the chosen month, or the months of the chosen year; a tap opens that month
   const end = yearly ? period + "-12" : period;
-  const months = Array.from({ length: 12 }, (_, i) => core.shift(end, i - 11)).map(m => ({ m, cents: core.totals(entries, m, meta.categories).expense }));
-  const top = Math.max(1, ...months.map(x => x.cents));
+  const months = Array.from({ length: 12 }, (_, i) => core.shift(end, i - 11)).map(m => {
+    const x = core.totals(entries, m, meta.categories);
+    return { m, cents: topic === "saved" ? x.income - x.expense : x[topic] };
+  });
+  // money lost in a month hangs below the line
+  const top = Math.max(0, ...months.map(x => x.cents)), bottom = topic === "saved" ? Math.min(0, ...months.map(x => x.cents)) : 0, range = Math.max(1, top - bottom);
+  const part = (share, inner, below) => h("span", { class: "column" + (below ? " below" : ""), style: `height: ${share * 120}px` }, inner);
   const chart = h("div", { class: "columns" }, months.map(({ m, cents }) => h("button", {
     "aria-label": `${periodName(m)}: ${money(cents)}`, title: `${periodName(m)}: ${money(cents)}`, "aria-current": m === period ? "true" : "false", disabled: m > last.slice(0, 4) + "-12" || m > now.slice(0, 7) && !cents,
     onclick: () => go(m),
-  }, h("span", { class: "column" }, h("i", { style: `height: ${Math.max(0, cents) / top * 100}%` })),
+  }, part(bottom ? top / range : 1, h("i", { class: topic === "saved" ? "gain" : "", style: `height: ${top ? Math.max(0, cents) / top * 100 : 0}%` })),
+    bottom < 0 && part(-bottom / range, h("i", { class: "loss", style: `height: ${Math.max(0, -cents) / -bottom * 100}%` }), true),
     h("small", {}, new Date(m + "-15T12:00").toLocaleDateString(undefined, { month: "narrow" })))));
   const known = months.filter(x => x.m >= first.slice(0, 4) && x.m < now.slice(0, 7) && x.cents), average = known.reduce((s, x) => s + x.cents, 0) / (known.length || 1);
 
-  const groups = core.spending(entries, period, undefined, meta.categories), most = Math.max(1, groups[0]?.cents ?? 0);
+  const income = topic === "income", groups = topic === "saved" ? [] : core.spending(entries, period, undefined, meta.categories, income), most = Math.max(1, groups[0]?.cents ?? 0);
   const label = (g, inner) => (inner ? names().subcategory(openCategory, g.name) : names().category(g.name));
   const bar = (g, inner) => h("button", {
     class: "bar" + (inner ? " inner" : ""), "aria-expanded": !inner && g.name === openCategory ? "true" : "false",
@@ -293,11 +301,12 @@ function reportsView() {
     h("div", { class: "stepper" }, h("button", { "aria-label": "Earlier", disabled: period <= first, onclick: () => go(core.shift(period, -1)) }, "‹"),
       h("b", {}, periodName(period)), h("button", { "aria-label": "Later", disabled: period >= (last > current ? last : current), onclick: () => go(core.shift(period, 1)) }, "›")),
     h("div", { class: "card" }, row("Income", t.income), row("Expenses, refunds deducted", t.expense),
-      row("Saved", saved, saved < 0 ? "bad" : "good", t.income > 0 && saved > 0 && `${Math.round(saved / t.income * 100)} % of income`), t.investment > 0 && row("of which invested", t.investment)),
-    h("div", { class: "card" }, h("h2", {}, yearly ? `Expenses by month in ${period}` : "Expenses, last 12 months"), chart,
+      row("Saved", saved, saved < 0 ? "bad" : "good", t.income > 0 && saved > 0 ? `${Math.round(saved / t.income * 100)} % of income` : saved < 0 && period === now.slice(0, 7) && "The month is not over yet"), t.investment > 0 && row("of which invested", t.investment)),
+    h("div", { class: "segments", id: "topics" }, Object.entries(TOPICS).map(([k, label]) => h("button", { "aria-pressed": topic === k, onclick: () => { topic = k; openCategory = null; render(); } }, label))),
+    h("div", { class: "card" }, h("h2", {}, yearly ? `${TOPICS[topic]} by month in ${period}` : `${TOPICS[topic]}, last 12 months`), chart,
       known.length > 1 && h("p", { class: "quiet" }, `Average of complete months: ${whole(average)}. Tap a month to open it.`)),
-    h("div", { class: "card" }, h("h2", {}, "Expenses by category"),
-      groups.length ? groups.map(g => [bar(g), g.name === openCategory && core.spending(entries, period, g.name, meta.categories).map(s => bar(s, true))]).flat(2) : h("p", { class: "quiet" }, "No expenses in this period."))];
+    topic !== "saved" && h("div", { class: "card" }, h("h2", {}, `${TOPICS[topic]} by category`),
+      groups.length ? groups.map(g => [bar(g), g.name === openCategory && core.spending(entries, period, g.name, meta.categories, income).map(s => bar(s, true))]).flat(2) : h("p", { class: "quiet" }, `No ${income ? "income" : "expenses"} in this period.`))];
 }
 
 // ---- accounts ----
