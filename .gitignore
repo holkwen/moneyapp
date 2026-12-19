@@ -1,0 +1,4 @@
+node_modules/
+# never commit financial data
+*.csv
+money-backup-*

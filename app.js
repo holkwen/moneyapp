@@ -1,0 +1,423 @@
+import * as core from "./core.js";
+import * as store from "./store.js";
+
+let entries = [];
+// changes: entries changed since the last backup. tested: a backup made with this password was opened again.
+let meta = { currency: "EUR", changes: 0, lastBackup: null, key: null, tested: false, deleted: {} };
+let view = "add", form, search = "", limit = 100, opened = null;
+
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2, "0");
+const today = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const money = cents => (cents / 100).toLocaleString(undefined, { style: "currency", currency: meta.currency });
+const day = date => new Date(date + "T12:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+
+/** Builds an element. Text always goes in as text, never as HTML. */
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k in el && k !== "list") el[k] = v;
+    else el.setAttribute(k, v);
+  }
+  el.append(...children.flat().filter(c => c != null && c !== false));
+  return el;
+}
+
+let toastTimer;
+function toast(text, action, run) {
+  $("toast").replaceChildren(h("span", {}, text), action ? h("button", { onclick: () => { $("toast").className = ""; run(); } }, action) : "");
+  $("toast").className = "show";
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $("toast").className = ""; }, 6000);
+}
+/** Wraps a handler so that a failure is always shown. */
+const guard = f => async (...args) => {
+  try { await f(...args); } catch (e) { console.error(e); toast(e.message || String(e)); }
+};
+
+// ---- data changes ----
+
+const data = () => ({ schema: 1, currency: meta.currency, entries, deleted: meta.deleted });
+
+async function put(entry) {
+  const { [entry.id]: deletedAt = "", ...deleted } = meta.deleted, before = entry.modified ?? "";
+  entry = { ...entry, modified: core.stamp(deletedAt > before ? deletedAt : before) };
+  const next = { ...meta, changes: meta.changes + 1, deleted };
+  await store.save({ put: entry, meta: next });
+  meta = next;
+  entries = [...entries.filter(e => e.id !== entry.id), entry];
+}
+async function remove(entry) {
+  const current = entries.find(e => e.id === entry.id);
+  const next = { ...meta, changes: meta.changes + 1, deleted: { ...meta.deleted, [entry.id]: core.stamp(current.modified) } };
+  await store.save({ remove: entry.id, meta: next });
+  meta = next;
+  entries = entries.filter(e => e.id !== entry.id);
+}
+async function setAll(d, change) {
+  const next = { ...meta, currency: d.currency, deleted: d.deleted, ...change };
+  await store.replaceAll(d.entries, next);
+  [entries, meta, form] = [d.entries, next, null];
+}
+async function setMeta(change) {
+  const next = { ...meta, ...change };
+  await store.save({ meta: next });
+  meta = next;
+}
+const nextNumber = () => entries.reduce((max, e) => Math.max(max, e.n), 0) + 1;
+
+// ---- entry form ----
+
+const TYPES = ["expense", "income", "transfer"];
+const typeOf = e => (e.from && e.to ? "transfer" : e.from ? "expense" : "income");
+const ofType = type => entries.filter(e => !e.opening && typeOf(e) === type);
+const accounts = () => [...core.balances(entries).keys()].sort((a, b) => a.localeCompare(b));
+const unique = list => [...new Set(list)].filter(Boolean).sort((a, b) => a.localeCompare(b));
+
+function mostCommon(list) {
+  const counts = new Map();
+  for (const x of list) if (x) counts.set(x, (counts.get(x) ?? 0) + 1);
+  return [...counts].sort((a, b) => b[1] - a[1]).map(x => x[0]);
+}
+const recent = type => { // the last 90 days, or everything if that is empty
+  const all = ofType(type), since = today(new Date(Date.now() - 90 * 864e5));
+  const some = all.filter(e => e.date >= since);
+  return some.length ? some : all;
+};
+
+function newForm(type = "expense") {
+  const used = recent(type);
+  const transfer = type === "transfer" ? used : [];
+  return {
+    type, amount: "", date: today(), note: "",
+    category: mostCommon(transfer.map(e => e.category))[0] ?? "", subcategory: mostCommon(transfer.map(e => e.subcategory))[0] ?? "",
+    from: type === "income" ? "" : mostCommon(used.map(e => e.from))[0] ?? accounts()[0] ?? "",
+    to: type === "expense" ? "" : mostCommon(used.map(e => e.to))[0] ?? accounts()[0] ?? "",
+  };
+}
+
+function edit(entry) {
+  form = { ...entry, type: typeOf(entry), amount: (entry.cents / 100).toFixed(2), original: entry };
+  show("add");
+}
+
+/** A list of known values that can also take a new one. */
+function choice(label, name, options, allowNew = true) {
+  if (form.adding === name)
+    return h("label", {}, h("span", {}, label), h("input", {
+      value: form[name], placeholder: "New name", autocapitalize: "sentences", id: "f-" + name, oninput: e => { form[name] = e.target.value; },
+    }));
+  const all = form[name] && !options.includes(form[name]) ? [form[name], ...options] : options;
+  return h("label", {}, h("span", {}, label), h("select", {
+    id: "f-" + name,
+    onchange: e => {
+      if (e.target.value === "\n") { form.adding = name; form[name] = ""; } else { form[name] = e.target.value; form.adding = null; }
+      if (name === "category") form.subcategory = "";
+      render();
+      if (form.adding === name) $("f-" + name).focus();
+    },
+  }, h("option", { value: "", selected: !form[name] }, "–"),
+    all.map(x => h("option", { value: x, selected: x === form[name] }, x)),
+    allowNew && h("option", { value: "\n" }, "＋ New…")));
+}
+
+function addView() {
+  if (!accounts().length) return welcome();
+  form ??= newForm();
+  const f = form, known = ofType(f.type);
+  const saveText = () => { const c = core.parseAmount(f.amount); return `Save${c ? " " + money(c) : ""}`; };
+  const saveButton = h("button", { class: "primary", type: "button", id: "save", onclick: guard(saveForm) }, saveText());
+  const quick = f.original || f.type === "transfer" ? [] : mostCommon(recent(f.type).map(e => e.category + "\n" + e.subcategory)).slice(0, 8);
+
+  return [
+    h("h1", {}, f.original ? "Edit entry" : "New entry"),
+    !f.original && backupReminder(),
+    h("div", { class: "segments" }, TYPES.map(t => h("button", {
+      "aria-pressed": f.type === t, onclick: () => {
+        const { amount, date, note, original } = f;
+        form = { ...newForm(t), amount, date, note, original };
+        render();
+      },
+    }, t[0].toUpperCase() + t.slice(1)))),
+    h("input", {
+      class: "amount", id: "amount", inputMode: "decimal", placeholder: "0,00", autocomplete: "off", "aria-label": "Amount", value: f.amount,
+      oninput: e => { f.amount = e.target.value; saveButton.textContent = saveText(); },
+    }),
+    quick.length > 0 && h("div", { class: "chips" }, quick.map(q => {
+      const [category, subcategory] = q.split("\n");
+      return h("button", {
+        "aria-pressed": f.category === category && f.subcategory === subcategory,
+        onclick: () => {
+          const side = f.type === "income" ? "to" : "from";
+          const usual = mostCommon(recent(f.type).filter(e => e.category === category && e.subcategory === subcategory).map(e => e[side]))[0];
+          Object.assign(f, { category, subcategory, adding: null, [side]: usual ?? f[side] });
+          render();
+        },
+      }, subcategory || category);
+    })),
+    h("div", { class: "card" },
+      choice("Category", "category", unique(known.map(e => e.category))),
+      choice("Subcategory", "subcategory", unique(known.filter(e => e.category === f.category).map(e => e.subcategory))),
+      f.type !== "income" && choice(f.type === "transfer" ? "From" : "Account", "from", accounts(), false),
+      f.type !== "expense" && choice(f.type === "transfer" ? "To" : "Account", "to", accounts(), false),
+      h("label", {}, h("span", {}, "Date"), h("input", { type: "date", id: "f-date", value: f.date, oninput: e => { f.date = e.target.value; } })),
+      h("label", {}, h("span", {}, "Note"), h("input", { value: f.note, id: "f-note", autocomplete: "off", oninput: e => { f.note = e.target.value; } }))),
+    saveButton,
+    f.original && h("button", { class: "wide", onclick: () => { form = null; show("history"); } }, "Cancel"),
+    f.original && h("button", {
+      class: "wide link bad", onclick: guard(async () => {
+        const old = f.original;
+        await remove(old);
+        form = null;
+        show("history");
+        toast("Deleted", "Undo", guard(async () => { await put(old); render(); }));
+      }),
+    }, "Delete entry"),
+  ];
+}
+
+async function saveForm() {
+  const f = form, cents = core.parseAmount(f.amount), clean = x => x.trim();
+  const problem = !cents ? "Enter an amount, such as 12,50" : !clean(f.category) ? "Choose a category"
+    : f.type !== "income" && !f.from || f.type !== "expense" && !f.to ? "Choose an account"
+    : f.type === "transfer" && f.from === f.to ? "Choose two different accounts" : !/^\d{4}-\d\d-\d\d$/.test(f.date) ? "Choose a date" : null;
+  if (problem) { toast(problem); return; }
+  const now = new Date(), old = f.original;
+  const entry = {
+    id: old?.id ?? crypto.randomUUID(), n: old?.n ?? nextNumber(), date: f.date,
+    time: old ? old.time : f.date === today(now) ? `${pad(now.getHours())}:${pad(now.getMinutes())}` : "",
+    cents, category: clean(f.category), subcategory: clean(f.subcategory),
+    from: f.type === "income" ? "" : f.from, to: f.type === "expense" ? "" : f.to, note: clean(f.note), modified: old?.modified ?? "",
+  };
+  $("save").disabled = true; // a double tap must not save twice
+  try { await put(entry); } catch (e) { $("save").disabled = false; throw e; }
+  form = null;
+  if (old) show("history"); else render();
+  toast(`Saved ${money(cents)}`, "Undo", guard(async () => { await (old ? put({ ...old, modified: entries.find(e => e.id === old.id).modified }) : remove(entry)); render(); }));
+}
+
+function backupReminder() {
+  const days = meta.lastBackup ? (Date.now() - Date.parse(meta.lastBackup)) / 864e5 : Infinity;
+  if (!meta.changes || (days < 3 && meta.changes < 10)) return null;
+  return h("div", { class: "card warn" }, h("button", { class: "row", onclick: () => show("backup") },
+    h("span", {}, `${meta.changes === 1 ? "1 change is" : meta.changes + " changes are"} not backed up`), "Back up ›"));
+}
+
+// ---- history ----
+
+function historyView() {
+  const list = h("div");
+  const fill = () => {
+    const words = search.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    const found = entries.filter(e => !e.opening && words.every(w =>
+      [e.category, e.subcategory, e.from, e.to, e.note, e.date, (e.cents / 100).toFixed(2), (e.cents / 100).toFixed(2).replace(".", ",")].some(x => x.toLocaleLowerCase().includes(w))))
+      .sort(core.newestFirst);
+    const cards = new Map();
+    for (const e of found.slice(0, limit)) {
+      if (!cards.has(e.date)) cards.set(e.date, h("div", { class: "card" }, h("h2", {}, day(e.date))));
+      const out = e.from && !e.to, transfer = e.from && e.to;
+      cards.get(e.date).append(h("button", { class: "row", onclick: () => edit(e) },
+        h("span", {}, e.subcategory || e.category, h("small", {}, [e.category, transfer ? `${e.from} → ${e.to}` : e.from || e.to, e.note].filter(Boolean).join(" · "))),
+        h("span", { class: "num" + (out || transfer ? "" : " good") }, (out ? "−" : transfer ? "" : "+") + money(e.cents))));
+    }
+    list.replaceChildren(h("p", { class: "quiet" }, `${found.length.toLocaleString()} entries`), ...cards.values(),
+      found.length > limit ? h("button", { class: "wide", onclick: () => { limit += 200; fill(); } }, "Show more") : "");
+  };
+  fill();
+  return [h("h1", {}, "History"), h("input", {
+    class: "search", type: "search", placeholder: "Search category, account, note, amount", value: search, "aria-label": "Search",
+    oninput: e => { search = e.target.value; limit = 100; fill(); },
+  }), list];
+}
+
+// ---- accounts ----
+
+function accountsView() {
+  const all = [...core.balances(entries)].sort((a, b) => b[1] - a[1]);
+  const month = today().slice(0, 7), t = core.totals(entries, month);
+  const row = (name, cents, strong) => h("div", { class: "row" }, h(strong ? "b" : "span", {}, name), h(strong ? "b" : "span", { class: "num" + (cents < 0 ? " bad" : "") }, money(cents)));
+  const name = h("input", { placeholder: "Name", "aria-label": "Account name", id: "account-name" });
+  const start = h("input", { placeholder: "0,00", inputMode: "decimal", id: "account-start" });
+  return [
+    h("h1", {}, "Accounts"),
+    h("div", { class: "card" }, all.map(([n, c]) => row(n, c)), row("Total", all.reduce((s, x) => s + x[1], 0), true)),
+    h("div", { class: "card" }, h("h2", {}, "This month"), row("Income", t.income), row("Expenses, refunds deducted", t.expense), row("Invested", t.investment)),
+    h("div", { class: "card" }, h("h2", {}, "Add an account"),
+      h("label", {}, h("span", {}, "Name"), name), h("label", {}, h("span", {}, "Balance now"), start),
+      h("button", {
+        class: "wide", onclick: guard(async () => {
+          const account = name.value.trim(), cents = start.value.trim() ? core.parseAmount(start.value) : 0;
+          if (!account || accounts().includes(account)) return toast(account ? "That account already exists" : "Enter a name");
+          if (cents === null) return toast("Enter the balance as a number, such as 12,50");
+          await put({ id: crypto.randomUUID(), n: nextNumber(), opening: true, date: "", time: "", cents, category: "", subcategory: "", from: "", to: account, note: "" });
+          form = null;
+          render();
+        }),
+      }, "Add account")),
+  ];
+}
+
+// ---- backup ----
+
+const filePicker = (label, run, cls = "wide") => {
+  const input = h("input", { type: "file", hidden: true, onchange: guard(async () => { const file = input.files[0]; input.value = ""; if (file) await run(file); }) });
+  return h("div", {}, input, h("button", { class: cls, onclick: () => input.click() }, label));
+};
+const importer = cls => filePicker("Import AndroMoney CSV", importCsv, cls);
+
+function welcome() {
+  return [h("h1", {}, "Welcome"),
+    h("div", { class: "card" }, h("p", {}, "Your entries stay on this device. Nothing is sent anywhere unless you share a backup."), importer("primary"),
+      filePicker("Restore a backup", openBackup), h("button", { class: "wide", onclick: () => show("accounts") }, "Start empty: add an account"))];
+}
+
+async function importCsv(file) {
+  const { entries: imported, currency, skipped } = core.fromAndroMoney(await file.text());
+  if (entries.length && !confirm(`Replace the ${entries.length} entries in this app with ${imported.length} from the file? Anything entered only here will be lost.`)) return;
+  await setAll(core.replacement(data(), { schema: 1, currency, entries: imported, deleted: {} }), { changes: imported.length });
+  show("accounts");
+  toast(`Imported ${imported.length} entries` + (skipped ? `, skipped ${skipped} unreadable rows` : ""));
+}
+
+function backupView() {
+  if (opened) return openedView();
+  const last = meta.lastBackup ? new Date(meta.lastBackup).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "never";
+  return [
+    h("h1", {}, "Backup"),
+    meta.key ? h("div", { class: "card" },
+      h("p", {}, `Last backup: ${last}`),
+      h("p", { class: meta.changes ? "bad" : "good" }, meta.changes ? `Changes not backed up: ${meta.changes.toLocaleString()}` : "Everything is backed up"),
+      !meta.tested && h("p", { class: "quiet" }, "Not tested yet. After your first backup, use “Check or merge a file” once to be sure the file and your password work."),
+      h("button", { class: "primary", id: "backup", disabled: !entries.length, onclick: guard(backUp) }, "Back up now"),
+      filePicker("Check or merge a file", openBackup)) : passwordCard(),
+    h("div", { class: "card" }, h("h2", {}, "Bring in data"), !meta.key && filePicker("Restore a backup", openBackup), importer()),
+    meta.key && h("details", { class: "card" }, h("summary", {}, "Change backup password"), h("p", { class: "quiet" }, "Older backups still need the old password."), passwordForm()),
+  ];
+}
+
+const passwordCard = () => h("div", { class: "card" }, h("h2", {}, "Choose a backup password"),
+  h("p", { class: "quiet" }, "Backups are encrypted with it. Generate a long one in your password manager and keep it there: without it, nobody can open the backups."), passwordForm());
+
+function passwordForm() {
+  const one = h("input", { type: "password", autocomplete: "new-password", id: "password" }), two = h("input", { type: "password", autocomplete: "new-password", id: "password2" });
+  return h("form", {
+    onsubmit: guard(async ev => {
+      ev.preventDefault();
+      if (one.value.length < 12) return toast("Use at least 12 characters");
+      if (one.value !== two.value) return toast("The two passwords are different");
+      const key = await core.deriveKey(one.value);
+      await setMeta({ key, tested: false, changes: Math.max(1, meta.changes) });
+      render();
+      toast("Password set. Now make a backup.");
+    }),
+  }, h("label", {}, h("span", {}, "Password"), one), h("label", {}, h("span", {}, "Repeat"), two), h("button", { class: "wide" }, "Set password"));
+}
+
+async function backUp() {
+  const now = new Date(), included = meta.changes;
+  const text = await core.encryptBackup(data(), meta.key, now);
+  const name = `money-backup-${today(now)}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.json`;
+  const file = new File([text], name, { type: "application/json" });
+  let shared = false;
+  if (matchMedia("(pointer: coarse)").matches && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); shared = true; }
+    catch (e) { if (e.name === "AbortError") return toast("Backup cancelled"); } // anything else: download instead
+  }
+  if (!shared) {
+    const url = URL.createObjectURL(file);
+    h("a", { href: url, download: name }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+  await setMeta({ lastBackup: now.toISOString(), changes: Math.max(0, meta.changes - included) });
+  render();
+  toast(shared ? "Backup shared" : "Backup saved to your downloads");
+}
+
+async function openBackup(file) {
+  const backup = core.readHeader(await file.text());
+  opened = { backup, name: file.name };
+  if (meta.key && meta.key.salt === backup.salt && meta.key.iterations === backup.iterations) await unlock(meta.key);
+  show("backup", true);
+}
+async function unlock(key) {
+  opened.data = await core.decryptBackup(opened.backup, key);
+  opened.key = key;
+}
+
+function openedView() {
+  const back = h("button", { class: "wide", onclick: () => { opened = null; render(); } }, "Close");
+  if (!opened.data) {
+    const password = h("input", { type: "password", autocomplete: "current-password", id: "open-password" });
+    return [h("h1", {}, "Open backup"), h("div", { class: "card" }, h("p", { class: "quiet" }, opened.name), h("form", {
+      onsubmit: guard(async ev => {
+        ev.preventDefault();
+        await unlock(await core.deriveKey(password.value, opened.backup.salt, opened.backup.iterations));
+        render();
+      }),
+    }, h("label", {}, h("span", {}, "Password"), password), h("button", { class: "primary" }, "Open")), back)];
+  }
+  const { data: theirs, backup } = opened, mine = data();
+  const missing = core.differences(mine, theirs), extra = core.differences(theirs, mine), same = !missing && !extra;
+  const finish = async (d, text) => {
+    const first = !meta.key; // a new device continues with the password of the file
+    await setAll(d, { changes: core.differences(d, theirs), lastBackup: backup.created, key: meta.key ?? opened.key, tested: first || meta.tested });
+    opened = null;
+    show("accounts");
+    toast(text);
+  };
+  if (meta.key?.salt === backup.salt && !meta.tested) guard(setMeta)({ tested: true });
+  const total = [...core.balances(theirs.entries).values()].reduce((a, b) => a + b, 0);
+  return [h("h1", {}, "Backup is readable"), h("div", { class: "card" },
+    h("p", {}, `Made ${new Date(backup.created).toLocaleString()}`),
+    h("p", {}, `${theirs.entries.length.toLocaleString()} entries, total balance ${money(total)}`),
+    h("p", { class: same ? "good" : "" }, same ? "Identical to the data in this app." : entries.length ? `Changes only in this file: ${extra}. Only in this app: ${missing}.` : "This app is still empty."),
+    !same && h("button", {
+      class: "primary", onclick: guard(() => finish(entries.length ? core.merge(mine, theirs) : theirs, entries.length ? "Merged" : "Backup restored")),
+    }, entries.length ? "Merge into this app" : "Restore this backup"),
+    !same && entries.length > 0 && h("button", {
+      class: "wide link bad", onclick: guard(async () => {
+        if (confirm(`Go back to this file? Its ${theirs.entries.length} entries replace the ${entries.length} in this app, and later changes are lost on your other devices too.`))
+          await finish(core.replacement(mine, theirs), "Replaced");
+      }),
+    }, "Replace everything with this file"), back)];
+}
+
+// ---- frame ----
+
+const VIEWS = { add: ["Add", addView], history: ["History", historyView], accounts: ["Accounts", accountsView], backup: ["Backup", backupView] };
+
+function show(name, keepOpened = false) {
+  if (!keepOpened) opened = null;
+  if (name !== "add" && form?.original) form = null;
+  view = name;
+  render();
+  $("view").scrollTop = 0;
+}
+
+function render() {
+  $("view").replaceChildren(...[VIEWS[view][1]()].flat().filter(Boolean));
+  $("nav").replaceChildren(...Object.entries(VIEWS).map(([name, [label]]) => h("button", {
+    "aria-current": view === name ? "page" : "false", onclick: () => show(name),
+  }, label, name === "backup" && meta.changes > 0 && h("span", { class: "badge" }, meta.changes > 99 ? "99+" : String(meta.changes)))));
+}
+
+// the app may stay open for days: start each new day with the right date
+let shownDay = today();
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || shownDay === today()) return;
+  if (form && !form.original && form.date === shownDay) form.date = today();
+  shownDay = today();
+  render();
+});
+
+try {
+  const saved = await store.open();
+  entries = saved.entries;
+  meta = { ...meta, ...saved.meta };
+  render();
+  navigator.storage?.persist?.(); // asks the browser not to clear the data on its own
+  navigator.serviceWorker?.register("sw.js").catch(console.error);
+} catch (e) {
+  $("view").replaceChildren(h("h1", {}, "Could not open the app's data"), h("p", {}, e.message));
+}

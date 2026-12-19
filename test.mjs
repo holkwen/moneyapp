@@ -1,0 +1,60 @@
+// node test.mjs [AndroMoney.csv [backup-to-write.json password]]
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import * as core from "./core.js";
+
+for (const [text, cents] of [["12,50", 1250], ["12.5", 1250], ["1.234,56", 123456], ["1,234.56", 123456], ["1.234", 123400],
+  ["0,07", 7], ["19.99", 1999], ["1 500", 150000], ["", null], ["12,345,6", null], ["1.2.3", null], ["-5", null], ["abc", null]])
+  assert.equal(core.parseAmount(text), cents, `amount ${text}`);
+
+const entry = (n, cents, category, from, to) => ({ id: "e" + n, n, date: "2026-12-01", time: "", cents, category, subcategory: "", from, to, note: 'quote " and ü €', modified: "" });
+const sample = { schema: 1, currency: "EUR", deleted: {}, entries: [
+  { ...entry(1, 10000, "", "", "Cash"), date: "", opening: true }, entry(2, 3000, "Питание", "Cash", ""), entry(3, 500, core.REFUND, "", "Cash"),
+  entry(4, 1000, core.INVESTMENT, "Cash", ""), entry(5, 200, core.INVESTMENT, "", "Cash"), entry(6, 2500, "Перевод", "Cash", "Bank")] };
+assert.deepEqual(core.totals(sample.entries, "2026-12"), { income: 200, expense: 2500, investment: 1000 });
+assert.deepEqual([...core.balances(sample.entries)], [["Cash", 4200], ["Bank", 2500]]);
+
+const key = await core.deriveKey("correct horse battery");
+const text = await core.encryptBackup(sample, key);
+const open = async (t, password = "correct horse battery") => {
+  const b = core.readHeader(t);
+  return core.decryptBackup(b, await core.deriveKey(password, b.salt, b.iterations));
+};
+assert.deepEqual(await open(text), sample);
+assert.ok(!text.includes("Cash"), "nothing readable in the file");
+assert.notEqual(JSON.parse(await core.encryptBackup(sample, key)).iv, JSON.parse(text).iv, "a new iv every time");
+await assert.rejects(open(text, "wrong password"), /Wrong password/);
+for (const change of [{ created: "2030-01-01T00:00:00.000Z" }, { data: JSON.parse(text).data.replace(/^./, c => c === "A" ? "B" : "A") }])
+  await assert.rejects(open(JSON.stringify({ ...JSON.parse(text), ...change })), /Wrong password/);
+assert.throws(() => core.readHeader("{}"), /not a backup/);
+assert.throws(() => core.checkData({ ...sample, entries: [...sample.entries, sample.entries[0]] }), /not valid/);
+
+// merging: two devices start from the same data, then both change it
+const at = s => `2026-12-19T10:00:0${s}.000Z`, sort = d => ({ ...d, entries: [...d.entries].sort((x, y) => x.n - y.n) });
+const change = (d, n, props) => ({ ...d, entries: d.entries.map(e => e.n === n ? { ...e, ...props } : e) });
+const drop = (d, n, time) => ({ ...d, entries: d.entries.filter(e => e.n !== n), deleted: { ...d.deleted, ["e" + n]: time } });
+const add = (d, n, time) => ({ ...d, entries: [...d.entries, { ...entry(n, 100, "Питание", "Cash", ""), modified: time }] });
+const phone = drop(add(change(sample, 2, { cents: 1, modified: at(1) }), 7, at(1)), 5, at(3));
+const desktop = change(add(change(sample, 2, { cents: 2, modified: at(2) }), 8, at(1)), 5, { cents: 9, modified: at(2) });
+const merged = sort(core.merge(phone, desktop));
+assert.deepEqual(merged, sort(core.merge(desktop, phone)), "order does not matter");
+assert.deepEqual(merged.entries.map(e => e.n), [1, 2, 3, 4, 6, 7, 8], "both additions kept, later deletion wins");
+assert.equal(merged.entries[1].cents, 2, "later edit wins");
+assert.equal(core.merge(drop(sample, 5, at(1)), desktop).entries.find(e => e.n === 5).cents, 9, "an edit after a deletion wins");
+assert.deepEqual(sort(core.merge(merged, phone)), merged, "merging an old file again changes nothing");
+assert.equal(core.differences(merged, merged), 0);
+assert.ok(core.differences(merged, phone) > 0);
+const replaced = core.replacement(merged, sample);
+assert.deepEqual(sort(core.merge(replaced, merged)), sort(replaced), "a replacement wins over the old data");
+assert.ok(core.stamp("2999-01-01T00:00:00.000Z") > "2999-01-01T00:00:00.000Z");
+
+const [csv, out, password] = process.argv.slice(2);
+if (csv) {
+  const { entries, currency, skipped } = core.fromAndroMoney(readFileSync(csv, "utf8"));
+  core.checkData({ schema: 1, currency, entries, deleted: {} });
+  const b = core.balances(entries);
+  console.log(`${entries.length} entries, ${skipped} skipped, total ${[...b.values()].reduce((a, x) => a + x, 0) / 100} ${currency}`);
+  console.log(Object.fromEntries([...b].map(([k, v]) => [k, v / 100])), "2026:", core.totals(entries, "2026"));
+  if (out) writeFileSync(out, await core.encryptBackup({ schema: 1, currency, entries, deleted: {} }, await core.deriveKey(password)));
+}
+console.log("all tests passed");

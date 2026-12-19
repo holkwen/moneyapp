@@ -1,0 +1,14 @@
+// Keeps a copy of the app's files so it works offline. It never sees your entries.
+// Change VERSION whenever any file changes, or phones will keep the old one.
+const VERSION = "money-1";
+const FILES = ["./", "app.css", "app.js", "core.js", "store.js", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"];
+
+self.addEventListener("install", e => e.waitUntil(
+  caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: "reload" }))))));
+self.addEventListener("activate", e => e.waitUntil(
+  caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith("money-") && k !== VERSION).map(k => caches.delete(k))))));
+self.addEventListener("fetch", e => {
+  if (e.request.method !== "GET" || new URL(e.request.url).origin !== location.origin) return;
+  const key = e.request.mode === "navigate" ? "./" : e.request;
+  e.respondWith(caches.open(VERSION).then(c => c.match(key)).then(hit => hit ?? fetch(e.request)));
+});
