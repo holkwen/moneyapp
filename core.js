@@ -158,6 +158,8 @@ function toBase64(bytes) {
 }
 const fromBase64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 
+export const sha256 = async text => toBase64(new Uint8Array(await crypto.subtle.digest("SHA-256", utf8.encode(text))));
+
 /** The header is authenticated, so changing any part of it makes decryption fail. */
 const headerOf = b => utf8.encode([b.format, b.version, b.created, b.iterations, b.salt, b.iv].join("|"));
 

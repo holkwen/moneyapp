@@ -3,7 +3,7 @@ import * as store from "./store.js";
 
 let entries = [];
 // changes: entries changed since the last backup. tested: a backup made with this password was opened again.
-let meta = { currency: "EUR", changes: 0, lastBackup: null, key: null, tested: false, deleted: {}, file: null };
+let meta = { currency: "EUR", changes: 0, lastBackup: null, key: null, tested: false, deleted: {}, file: null, remote: null };
 const FILE = "money.moneyapp"; // the same name everywhere; devices merge into it
 let view = "add", form, search = "", limit = 100, opened = null;
 
@@ -52,7 +52,7 @@ const put = entry => serial(async () => {
   await store.save({ put: entry, meta: next });
   meta = next;
   entries = [...entries.filter(e => e.id !== entry.id), entry];
-  guard(autoSync)();
+  changed();
 });
 const remove = entry => serial(async () => {
   const current = entries.find(e => e.id === entry.id);
@@ -60,7 +60,7 @@ const remove = entry => serial(async () => {
   await store.save({ remove: entry.id, meta: next });
   meta = next;
   entries = entries.filter(e => e.id !== entry.id);
-  guard(autoSync)();
+  changed();
 });
 async function setAll(d, change, keepForm = false) {
   const next = { ...meta, currency: d.currency, deleted: d.deleted, ...change };
@@ -283,6 +283,7 @@ async function importCsv(file) {
   const { entries: imported, currency, skipped } = core.fromAndroMoney(await file.text());
   if (entries.length && !confirm(`Replace the ${entries.length} entries in this app with ${imported.length} from the file? Anything entered only here will be lost.`)) return;
   await serial(() => setAll(core.replacement(data(), { schema: 1, currency, entries: imported, deleted: {} }), { changes: imported.length }));
+  changed();
   show("accounts");
   toast(`Imported ${imported.length} entries` + (skipped ? `, skipped ${skipped} unreadable rows` : ""));
 }
@@ -295,8 +296,15 @@ function backupView() {
     meta.key ? h("div", { class: "card" },
       h("p", {}, `Last saved: ${last}`),
       h("p", { class: meta.changes ? "bad" : "good" }, meta.changes ? `Changes not saved to the file: ${meta.changes.toLocaleString()}` : "Everything is saved"),
+      meta.remote && h("p", { class: syncError ? "bad" : "quiet" }, syncError || "Automatic sync with Google Drive is on."),
+      meta.remote && copies > 1 && h("p", { class: "bad" }, `Your Drive has ${copies} files named ${FILE}. The newest one is used; please delete the others.`),
+      meta.remote && h("button", { class: "primary", onclick: guard(async ev => {
+        ev.target.disabled = true;
+        try { const n = await remoteSync(); toast(n ? `Changes from other devices: ${n}` : "In sync"); } finally { render(); }
+      }) }, "Sync now"),
       !meta.tested && h("p", { class: "quiet" }, "Not tested yet. After saving, use “Check or merge a file” once to be sure the file and your password work."),
-      phone() ? [h("button", { class: "primary", onclick: guard(saveCopy) }, "Save file"),
+      meta.remote ? h("button", { class: "wide", onclick: guard(saveCopy) }, "Save a copy")
+      : phone() ? [h("button", { class: "primary", onclick: guard(saveCopy) }, "Save file"),
         h("p", { class: "quiet" }, `Choose “Save to Files”, your Google Drive folder, and Replace. If you used another device since, merge ${FILE} below first.`)]
       : canLink() ? [meta.file ? h("button", { class: "primary", onclick: guard(async () => { const n = await sync(); render(); toast(n ? `Changes from other devices: ${n}` : "In sync"); }) }, `Sync with ${meta.file.name}`)
         : h("p", { class: "quiet" }, `Keep this app connected to one ${FILE} in your Google Drive folder.`),
@@ -305,9 +313,28 @@ function backupView() {
         h("button", { class: "wide link", onclick: guard(saveCopy) }, "Download a copy")]
       : h("button", { class: "primary", onclick: guard(saveCopy) }, "Download file"),
       filePicker("Check or merge a file", openBackup)) : passwordCard(),
+    meta.key && remoteCard(),
     h("div", { class: "card" }, h("h2", {}, "Bring in data"), !meta.key && filePicker("Restore a backup", openBackup), importer()),
     meta.key && h("details", { class: "card" }, h("summary", {}, "Change backup password"), h("p", { class: "quiet" }, "Older backups still need the old password."), passwordForm()),
   ];
+}
+
+function remoteCard() {
+  if (meta.remote) return h("details", { class: "card" }, h("summary", {}, "Automatic sync"),
+    h("p", { class: "quiet" }, "On opening and after every change, this app syncs with the script in your Google account."),
+    h("button", { class: "wide", onclick: guard(async () => { clearTimeout(timer); await running?.catch(() => {}); await setMeta({ remote: null }); syncError = ""; render(); toast("Automatic sync is off on this device"); }) }, "Turn off on this device"));
+  const address = h("input", { type: "url", id: "sync-address", placeholder: "https://script.google.com/…/exec", autocomplete: "off", "aria-label": "Sync address" });
+  return h("details", { class: "card" }, h("summary", {}, "Automatic sync"),
+    h("p", { class: "quiet" }, "Paste the address of the script in your Google account. How to set it up is described in the project's sync folder."),
+    h("form", { onsubmit: guard(async ev => {
+      ev.preventDefault();
+      const url = address.value.trim();
+      if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) return toast("That is not a script address. It starts with https://script.google.com/macros/s/ and ends in /exec.");
+      const button = ev.target.querySelector("button");
+      button.disabled = true;
+      button.textContent = "Connecting…";
+      try { const n = await remoteSync(url); toast(n ? `Connected. Changes from other devices: ${n}` : "Connected"); } finally { if (meta.remote) syncError &&= ""; render(); }
+    }) }, address, h("button", { class: "wide" }, "Connect")));
 }
 
 const passwordCard = () => h("div", { class: "card" }, h("h2", {}, "Choose a backup password"),
@@ -385,10 +412,83 @@ const sync = (file = meta.file) => serial(async () => {
   return arrived;
 });
 
-/** Syncs without being asked, but only if the browser already allows it. Never disturbs a half-typed entry. */
+// ---- automatic sync through a script in the user's Google account (sync/Code.gs) ----
+
+let running = null, syncError = "", copies = 1, timer;
+
+async function callScript(url, body) {
+  let reply;
+  try {
+    const response = await fetch(url, { // text/plain avoids a preflight request, which Google does not answer
+      method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify(body),
+      credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(45_000),
+    });
+    reply = await response.text();
+  } catch { throw new Error("Google Drive could not be reached. Your entries are safe on this device and will be sent later."); }
+  try { reply = JSON.parse(reply); } catch { reply = null; }
+  if (reply?.error) throw new Error(`Google Drive: ${reply.error}`);
+  if (typeof reply?.hash !== "string") throw new Error("The sync address gave an unexpected answer. Check that the script is deployed with access for “Anyone”.");
+  return reply;
+}
+
+/** Merges Drive's version into the app and saves ours if it lacks anything. Entries can be added while it runs. */
+async function exchange(url) {
+  let base = url === meta.remote?.url ? meta.remote.hash : "unknown", need = base !== "unknown" && meta.changes > 0, arrived = 0;
+  for (let i = 0; i < 5; i++) {
+    const included = meta.changes, text = need ? await core.encryptBackup(data(), meta.key) : undefined;
+    const reply = await callScript(url, { base, text });
+    const remote = { url, hash: reply.hash }, now = new Date().toISOString();
+    base = reply.hash;
+    copies = reply.copies ?? 1;
+    if (reply.text === undefined) { // the file was as expected, and now holds our text if we sent one
+      if (need && reply.hash !== await core.sha256(text)) throw new Error("Google Drive did not store the file correctly. It will be sent again.");
+      await serial(() => setMeta({ remote, file: null, lastBackup: now, changes: need ? Math.max(0, meta.changes - included) : meta.changes }));
+      need = meta.changes > 0;
+    } else if (reply.text) { // another device saved in the meantime
+      const header = core.readHeader(reply.text);
+      if (header.salt !== meta.key.salt || header.iterations !== meta.key.iterations)
+        throw new Error(`${FILE} on Drive was saved with another password. Open it once with “Check or merge a file”.`);
+      const theirs = await core.decryptBackup(header, meta.key);
+      await serial(async () => {
+        const mine = data(), all = core.merge(mine, theirs), news = core.differences(all, mine);
+        need = core.differences(all, theirs) > 0;
+        const change = { remote, file: null, tested: true, lastBackup: now, changes: need ? Math.max(1, meta.changes) : 0 };
+        if (news) await setAll(all, change, true); else await setMeta(change);
+        arrived += news;
+      });
+    } else { // there is no file yet
+      await serial(() => setMeta({ remote, file: null }));
+      need = entries.length > 0;
+    }
+    if (!need) return arrived;
+  }
+  throw new Error("Another device keeps saving at the same moment. It will be tried again.");
+}
+
+function remoteSync(url = meta.remote.url) {
+  return running ??= exchange(url).then(n => { syncError = ""; return n; }, e => { syncError = e.message; throw e; }).finally(() => {
+    running = null;
+    if (meta.changes && !syncError) changed(); // something was entered at the last moment
+  });
+}
+
+/** After every change. A short pause groups quick changes and leaves time for Undo. */
+function changed() {
+  clearTimeout(timer);
+  if (meta.remote) timer = setTimeout(autoSync, 1500);
+  else guard(autoSync)();
+}
+
+/** Syncs without being asked, if it is set up and allowed. Never disturbs a half-typed entry. */
 async function autoSync() {
-  if (!meta.file || !meta.key || await meta.file.queryPermission({ mode: "readwrite" }) !== "granted") return;
-  const arrived = await sync();
+  if (!meta.key) return;
+  let arrived;
+  if (meta.remote) {
+    try { arrived = await remoteSync(); } catch { /* shown under Backup; tried again later */ navigation(); return; }
+  } else {
+    if (!meta.file || await meta.file.queryPermission({ mode: "readwrite" }) !== "granted") return;
+    arrived = await sync();
+  }
   if (view === "add" ? arrived && !form?.amount && !form?.original : !opened && view !== "backup") render();
   else navigation();
   if (arrived) toast(`Changes from other devices: ${arrived}`);
@@ -426,6 +526,7 @@ function openedView() {
     opened = null;
     show("accounts");
     toast(text);
+    changed();
   };
   if (meta.key?.salt === backup.salt && !meta.tested) guard(setMeta)({ tested: true });
   const total = [...core.balances(theirs.entries).values()].reduce((a, b) => a + b, 0);
@@ -465,6 +566,8 @@ function navigation() {
     "aria-current": view === name ? "page" : "false", onclick: () => show(name),
   }, label, name === "backup" && meta.changes > 0 && h("span", { class: "badge" }, meta.changes > 99 ? "99+" : String(meta.changes)))));
 }
+
+window.addEventListener("online", () => { if (meta.remote) autoSync(); });
 
 // the app may stay open for days: start each new day with the right date
 let shownDay = today();
