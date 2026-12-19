@@ -3,7 +3,7 @@ import * as store from "./store.js";
 
 let entries = [];
 // changes: entries changed since the last backup. tested: a backup made with this password was opened again.
-let meta = { currency: "EUR", changes: 0, lastBackup: null, key: null, tested: false, deleted: {}, file: null, remote: null, categories: {}, language: "" };
+let meta = { currency: "EUR", changes: 0, lastBackup: null, key: null, tested: false, deleted: {}, file: null, remote: null, categories: {}, investments: {}, language: "" };
 const FILE = "money.moneyapp"; // the same name everywhere; devices merge into it
 let view = "add", form, search = "", limit = 100, opened = null, correcting = null; // the account whose balance is being corrected
 
@@ -39,7 +39,7 @@ const guard = f => async (...args) => {
 
 // ---- data changes ----
 
-const data = () => core.bundle(meta.currency, entries, meta.deleted, meta.categories);
+const data = () => core.bundle(meta.currency, entries, meta.deleted, meta.categories, meta.investments);
 
 /** The names shown for categories, worked out again only when something changed. */
 let shown = {};
@@ -71,7 +71,7 @@ const remove = entry => serial(async () => {
   changed();
 });
 async function setAll(d, change, keepForm = false) {
-  const next = { ...meta, currency: d.currency, deleted: d.deleted, categories: d.categories ?? {}, ...change };
+  const next = { ...meta, currency: d.currency, deleted: d.deleted, categories: d.categories ?? {}, investments: d.investments ?? {}, ...change };
   await store.replaceAll(d.entries, next);
   [entries, meta, form] = [d.entries, next, keepForm ? form : null];
 }

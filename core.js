@@ -200,11 +200,13 @@ export function fromAndroMoney(text) {
 }
 
 // ---- merging files from several devices ----
-// Data is { schema, currency, entries, deleted, categories }, where deleted maps an entry id to the time it was deleted.
-// categories exists only in schema 2. Versions of the app that do not know it refuse the file instead of dropping them.
+// Data is { schema, currency, entries, deleted, categories, investments }, where deleted maps an entry id to the time it was deleted.
+// categories exists from schema 2 on, investments from 3. Versions of the app that do not know them refuse the file instead of dropping them.
+// This app keeps investments (broker records, made by the desktop app) without looking inside. It only needs their `modified`.
 
-export const bundle = (currency, entries, deleted, categories = {}) =>
-  Object.keys(categories).length ? { schema: 2, currency, entries, deleted, categories } : { schema: 1, currency, entries, deleted };
+export const bundle = (currency, entries, deleted, categories = {}, investments = {}) =>
+  Object.keys(investments).length ? { schema: 3, currency, entries, deleted, categories, investments }
+  : Object.keys(categories).length ? { schema: 2, currency, entries, deleted, categories } : { schema: 1, currency, entries, deleted };
 
 /** The current time, but always later than the change it replaces, even if this device's clock is behind. */
 export function stamp(previous = "") {
@@ -213,6 +215,19 @@ export function stamp(previous = "") {
 }
 
 const canonical = e => JSON.stringify([e.id, e.n, !!e.opening, e.date, e.time, e.cents, e.category, e.subcategory, e.from, e.to, e.note, e.modified]);
+
+/** The same text for the same contents, whatever the order of the fields. */
+const canonicalRecord = r => JSON.stringify(r, (_, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
+
+/** The later version of each item of two maps. */
+function latest(a = {}, b = {}, canonicalOf) {
+  const all = { ...a };
+  for (const [k, x] of Object.entries(b)) {
+    const old = all[k];
+    if (!old || x.modified > old.modified || (x.modified === old.modified && canonicalOf(x) > canonicalOf(old))) all[k] = x;
+  }
+  return all;
+}
 
 /** Keeps the latest version of every entry. The result does not depend on the order of a and b. */
 export function merge(a, b) {
@@ -225,30 +240,26 @@ export function merge(a, b) {
   }
   const entries = [...byId.values()].filter(e => !(deleted[e.id] >= e.modified));
   for (const e of entries) delete deleted[e.id];
-  const categories = { ...a.categories };
-  for (const [k, c] of Object.entries(b.categories ?? {})) {
-    const old = categories[k];
-    if (!old || c.modified > old.modified || (c.modified === old.modified && canonicalCategory(c) > canonicalCategory(old))) categories[k] = c;
-  }
-  return bundle(a.currency, entries, deleted, categories);
+  return bundle(a.currency, entries, deleted, latest(a.categories, b.categories, canonicalCategory), latest(a.investments, b.investments, canonicalRecord));
 }
 
-/** How many entries, deletions or categories in `data` are missing from `file` or different there. */
+/** How many entries, deletions, categories or broker records in `data` are missing from `file` or different there. */
 export function differences(data, file) {
   const known = new Map(file.entries.map(e => [e.id, canonical(e)]));
   return data.entries.filter(e => known.get(e.id) !== canonical(e)).length
     + Object.keys(data.deleted).filter(id => data.deleted[id] !== file.deleted[id]).length
-    + Object.entries(data.categories ?? {}).filter(([k, c]) => !file.categories?.[k] || canonicalCategory(c) !== canonicalCategory(file.categories[k])).length;
+    + Object.entries(data.categories ?? {}).filter(([k, c]) => !file.categories?.[k] || canonicalCategory(c) !== canonicalCategory(file.categories[k])).length
+    + Object.entries(data.investments ?? {}).filter(([k, r]) => !file.investments?.[k] || canonicalRecord(r) !== canonicalRecord(file.investments[k])).length;
 }
 
-/** Makes `next` win over `current` in every later merge, including entries it no longer contains. Categories it does not know are kept. */
+/** Makes `next` win over `current` in every later merge, including entries it no longer contains. Categories and broker records it does not know are kept. */
 export function replacement(current, next) {
   if (!current.entries.length) return next;
-  const latest = [...current.entries, ...next.entries, ...Object.values(current.categories ?? {}), ...Object.values(next.categories ?? {})].reduce((m, e) => (e.modified > m ? e.modified : m), ""), now = stamp(latest);
+  const last = [current, next].flatMap(d => [...d.entries, ...Object.values(d.categories ?? {}), ...Object.values(d.investments ?? {})]).reduce((m, e) => (e.modified > m ? e.modified : m), ""), now = stamp(last);
   const keep = new Set(next.entries.map(e => e.id));
   const gone = [...current.entries.map(e => e.id), ...Object.keys(current.deleted)].filter(id => !keep.has(id));
-  const categories = { ...current.categories, ...Object.fromEntries(Object.entries(next.categories ?? {}).map(([k, c]) => [k, { ...c, modified: now }])) };
-  return bundle(next.currency, next.entries.map(e => ({ ...e, modified: now })), { ...next.deleted, ...Object.fromEntries(gone.map(id => [id, now])) }, categories);
+  const over = name => ({ ...current[name], ...Object.fromEntries(Object.entries(next[name] ?? {}).map(([k, x]) => [k, { ...x, modified: now }])) });
+  return bundle(next.currency, next.entries.map(e => ({ ...e, modified: now })), { ...next.deleted, ...Object.fromEntries(gone.map(id => [id, now])) }, over("categories"), over("investments"));
 }
 
 // ---- encrypted backups (described in FORMAT.md) ----
@@ -304,14 +315,15 @@ export async function decryptBackup(backup, { key }) {
 
 export function checkData(data) {
   const text = x => typeof x === "string";
-  if (data?.schema > 2) throw new Error("This file was saved by a newer version of the app. Please update this one.");
-  const ok = (data?.schema === 1 || data?.schema === 2) && text(data.currency) && Array.isArray(data.entries)
+  if (data?.schema > 3) throw new Error("This file was saved by a newer version of the app. Please update this one.");
+  const ok = [1, 2, 3].includes(data?.schema) && text(data.currency) && Array.isArray(data.entries)
     && new Set(data.entries.map(e => e.id)).size === data.entries.length
     && data.entries.every(e => text(e.id) && e.id && Number.isSafeInteger(e.n) && Number.isSafeInteger(e.cents) && e.cents >= 0
       && (e.opening ? e.date === "" : /^\d{4}-\d\d-\d\d$/.test(e.date)) && /^(\d\d:\d\d)?$/.test(e.time)
       && [e.category, e.subcategory, e.from, e.to, e.note, e.modified].every(text) && (e.from || e.to))
     && data.deleted !== null && typeof data.deleted === "object" && Object.values(data.deleted).every(text)
     && (data.schema === 1 || (data.categories !== null && typeof data.categories === "object" && Object.entries(data.categories).every(([k, c]) =>
-      k && (c?.group === "" || GROUPS.includes(c?.group)) && text(c.modified) && c.names !== null && typeof c.names === "object" && Object.values(c.names).every(text))));
+      k && (c?.group === "" || GROUPS.includes(c?.group)) && text(c.modified) && c.names !== null && typeof c.names === "object" && Object.values(c.names).every(text))))
+    && (data.schema < 3 || (data.investments !== null && typeof data.investments === "object" && Object.entries(data.investments).every(([k, r]) => k && r !== null && typeof r === "object" && text(r.modified))));
   if (!ok) throw new Error("The backup opened, but its contents are not valid.");
 }

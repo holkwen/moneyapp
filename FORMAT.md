@@ -36,4 +36,17 @@ Once a category was set up, `schema` is `2` and the data also has `categories`. 
 
 Entries always keep the original name, so renaming changes no entry. When merging, the latest `modified` wins for each category.
 
+## Investments (schema 3)
+
+Once the desktop app saved broker data, `schema` is `3` and the data has `categories` (possibly empty) and `investments`. It maps an
+id to a record with at least `modified`; when merging, the latest one wins. A deleted record is `{ "deleted": true, "modified" }`.
+Apps that do not use these records must keep them unchanged. Numbers are text with a decimal point, so nothing is rounded.
+
+- From an export (`source` names the importer, such as `trade-republic`): `broker`, `when`, `type` (`Buy`, `Sell`, `Dividend`, `Interest`,
+  `Transfer`, `Internal`, `Fee`, `Tax`, `SharesOut`, `SharesIn`, or `Unknown` if the line was not understood), `isin`, `name`, `shares`,
+  `cash` (change of the cash balance after fee and tax), `fee`, `tax`, `price`, `value`, `partner`, `partnerAccount`, `text`, `planned`
+  (bought by a savings plan), and `original`: the line of the export by column name, so that it can be read again later.
+- Typed by the user (`source` is `own`): `broker`, `date`, `type`, `isin`, `name`, `shares`, `amount`, `tax`, `plan`, `entered`, and `known`,
+  the time of the broker's last exported line at that moment. It counts only until an export covers it.
+
 `decrypt.mjs` opens a backup using only Node.js and `core.js`.

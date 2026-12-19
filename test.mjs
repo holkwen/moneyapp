@@ -43,7 +43,24 @@ assert.deepEqual([core.choices([], categories, "income"), core.choices([], categ
 const named = { ...sample, schema: 2, categories }, renamed = { ...named, categories: { ...categories, "Wages": cat("income", { "": "Pay" }, { modified: "2026-12-19T10:00:02.000Z" }) } };
 core.checkData(named);
 assert.throws(() => core.checkData({ ...named, categories: { x: cat("nonsense") } }), /not valid/);
-assert.throws(() => core.checkData({ ...named, schema: 3 }), /newer version/);
+assert.throws(() => core.checkData({ ...named, schema: 4 }), /newer version/);
+{ // broker records are kept and merged without being understood
+  const rec = (x, modified = "2026-12-19T10:00:00.000Z") => ({ source: "own", nested: { b: "1", a: "2" }, x, modified });
+  const held = { ...named, schema: 3, investments: { "own|1": rec("a"), "own|2": rec("b") } };
+  const later = { ...held, investments: { "own|1": rec("changed", "2026-12-19T11:00:00.000Z"), "own|3": { deleted: true, modified: "2026-12-19T11:00:00.000Z" } } };
+  core.checkData(held);
+  assert.throws(() => core.checkData({ ...held, investments: { x: { modified: 1 } } }), /not valid/);
+  assert.throws(() => core.checkData({ ...held, investments: undefined }), /not valid/);
+  const both = core.merge(held, later);
+  assert.equal(both.schema, 3);
+  assert.deepEqual([both.investments["own|1"].x, both.investments["own|2"].x, both.investments["own|3"].deleted], ["changed", "b", true]);
+  assert.equal(core.differences(both, core.merge(later, held)), 0, "the order of merging does not matter");
+  assert.deepEqual(core.merge(sample, held).investments, held.investments, "a device without records gets them");
+  assert.deepEqual([core.differences(held, named), core.differences(named, held), core.differences(later, held)], [2, 0, 2]);
+  const turned = { ...held, investments: { ...held.investments, "own|1": { modified: "2026-12-19T10:00:00.000Z", x: "a", nested: { a: "2", b: "1" }, source: "own" } } };
+  assert.equal(core.differences(turned, held), 0, "the order of fields does not matter");
+  assert.deepEqual(core.replacement(held, sample).investments, held.investments, "importing again keeps them");
+}
 assert.deepEqual(core.merge(named, renamed), core.merge(renamed, named));
 assert.equal(core.merge(named, renamed).categories.Wages.names[""], "Pay", "later name wins");
 assert.deepEqual(core.merge(sample, named).categories, categories, "a device without categories gets them");
