@@ -63,7 +63,7 @@ Setup is described in [`sync/README.md`](sync/README.md).
 - Import of AndroMoney CSV exports
 - A first set of common categories, and groups that decide what counts as an expense, refund or investment
 
-There is one currency per file. The app is in English; the common categories can also be shown in German.
+There is one currency per file. The interface supports 18 European languages (automatically matching your browser, switchable anytime under **Backup > Language**).
 
 ## For developers
 
@@ -75,6 +75,7 @@ Plain JavaScript without a build step. Node.js is only needed to run it locally,
 | `invest.js` | Holdings worked out from broker records |
 | `store.js` | Storage in the browser |
 | `app.js` | User interface and sync |
+| `i18n.js`, `locales/*.json` | UI translations (18 languages) |
 | `sw.js` | Offline copy of the app's files. Change `VERSION` in it whenever an app file changes |
 | `sync/Code.gs` | The optional Google Apps Script |
 | `decrypt.mjs` | Opens a saved file without the app: `node decrypt.mjs money.moneyapp` |

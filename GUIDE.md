@@ -40,7 +40,7 @@ add it, tap it, and use **Correct balance** with **Below zero**.
 - **The balance does not match your bank:** enter what is missing first. Then tap the account under **Accounts** and enter the real balance.
 
 **Backup > Categories** shows what each category counts as: expense, income, refund or investment. You can change that, and hide categories
-you do not need.
+you do not need. Under **Backup > Language**, you can switch between 18 European languages (it starts in your browser's language automatically).
 
 ## 4. Save your data
 
