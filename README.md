@@ -5,6 +5,8 @@ expenses, income and transfers by hand, and it shows your account balances and m
 
 **App:** https://holkwen.github.io/moneyapp/
 
+**Windows 11 app:** [moneyapp-desktop](https://github.com/holkwen/moneyapp-desktop) — a desktop app for household finances, with reports, comparison against your bank's exports, and investments. It shares the same encrypted file, `money.moneyapp`.
+
 **New here?** [Getting started](GUIDE.md) explains installing it on a phone, the first steps, and saving your data.
 
 This is a private hobby project. It is not a bank, a payment service or a shop, and it is not affiliated with one.
