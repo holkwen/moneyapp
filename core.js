@@ -150,9 +150,9 @@ export function shift(period, by) {
 export const newestFirst = (a, b) =>
   a.date !== b.date ? (a.date < b.date ? 1 : -1) : a.time !== b.time ? (a.time < b.time ? 1 : -1) : b.n - a.n;
 
-/** Accepts 12,50  12.50  1.234,56  1,234.56. Returns whole cents, or null if it is not a clear amount. */
+/** Accepts 12,50  12.50  1.234,56  $1,234.56. Returns whole cents, or null if it is not a clear amount. */
 export function parseAmount(text) {
-  const s = text.replace(/[\s'€]/g, "");
+  const s = text.replace(/[\s'\p{Sc}]/gu, "");
   let m = /^(\d+)(?:[.,](\d{1,2}))?$/.exec(s);
   if (!m) {
     m = /^(\d{1,3}(?:\.\d{3})+)(?:,(\d{1,2}))?$/.exec(s) ?? /^(\d{1,3}(?:,\d{3})+)(?:\.(\d{1,2}))?$/.exec(s);

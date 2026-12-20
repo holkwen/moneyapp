@@ -1,10 +1,13 @@
 import * as core from "./core.js";
 import * as store from "./store.js";
 import * as invest from "./invest.js";
+import * as i18n from "./i18n.js";
+
+const { t, f: tf } = i18n;
 
 let entries = [];
 // changes: entries changed since the last backup. tested: a backup made with this password was opened again.
-let meta = { currency: "EUR", changes: 0, lastBackup: null, key: null, tested: false, deleted: {}, file: null, remote: null, categories: {}, investments: {}, language: "" };
+let meta = { currency: "EUR", changes: 0, lastBackup: null, key: null, tested: false, deleted: {}, file: null, remote: null, categories: {}, investments: {}, language: "", uiLanguage: "" };
 const FILE = "money.moneyapp"; // the same name everywhere; devices merge into it
 let view = "add", form, search = "", limit = 100, opened = null, correcting = null; // the account whose balance is being corrected
 
@@ -121,7 +124,7 @@ function edit(entry) {
 function choice(label, name, options, allowNew = true, text = x => x) {
   if (form.adding === name)
     return h("label", {}, h("span", {}, label), h("input", {
-      value: form[name], placeholder: "New name", autocapitalize: "sentences", id: "f-" + name, oninput: e => { form[name] = e.target.value; },
+      value: form[name], placeholder: t("New name"), autocapitalize: "sentences", id: "f-" + name, oninput: e => { form[name] = e.target.value; },
     }));
   const all = form[name] && !options.includes(form[name]) ? [form[name], ...options] : options;
   return h("label", {}, h("span", {}, label), h("select", {
@@ -133,32 +136,32 @@ function choice(label, name, options, allowNew = true, text = x => x) {
       if (form.adding === name) $("f-" + name).focus();
     },
   }, h("option", { value: "", selected: !form[name] }, "–"),
-    all.map(x => [x, text(x)]).sort((a, b) => a[1].localeCompare(b[1])).map(([x, t]) => h("option", { value: x, selected: x === form[name] }, t)),
-    allowNew && h("option", { value: "\n" }, "＋ New…")));
+    all.map(x => [x, text(x)]).sort((a, b) => a[1].localeCompare(b[1])).map(([x, tx]) => h("option", { value: x, selected: x === form[name] }, tx)),
+    allowNew && h("option", { value: "\n" }, t("＋ New…"))));
 }
 
 function addView() {
   if (!accounts().length) return welcome();
   form ??= newForm();
   const f = form, known = ofType(f.type);
-  const saveText = () => { const c = core.parseAmount(f.amount); return `Save${c ? " " + money(c) : ""}`; };
+  const saveText = () => { const c = core.parseAmount(f.amount); return c ? tf("Save {0}", money(c)) : t("Save"); };
   const saveButton = h("button", { class: "primary", type: "button", id: "save", onclick: guard(saveForm) }, saveText());
   const quick = f.original || f.type === "transfer" ? [] : mostCommon(recent(f.type).map(e => e.category + "\n" + e.subcategory))
     .filter(q => !meta.categories[q]?.hidden && !meta.categories[q.split("\n")[0]]?.hidden).slice(0, 8);
 
   return [
-    h("h1", {}, f.original ? "Edit entry" : "New entry"),
+    h("h1", {}, f.original ? t("Edit entry") : t("New entry")),
     !f.original && updateCard(),
     !f.original && backupReminder(),
-    h("div", { class: "segments" }, TYPES.map(t => h("button", {
-      "aria-pressed": f.type === t, onclick: () => {
+    h("div", { class: "segments" }, TYPES.map(tp => h("button", {
+      "aria-pressed": f.type === tp, onclick: () => {
         const { amount, date, note, original } = f;
-        form = { ...newForm(t), amount, date, note, original };
+        form = { ...newForm(tp), amount, date, note, original };
         render();
       },
-    }, t[0].toUpperCase() + t.slice(1)))),
+    }, t(tp[0].toUpperCase() + tp.slice(1))))),
     h("input", {
-      class: "amount", id: "amount", inputMode: "decimal", placeholder: "0,00", autocomplete: "off", "aria-label": "Amount", value: f.amount,
+      class: "amount", id: "amount", inputMode: "decimal", placeholder: "0,00", autocomplete: "off", "aria-label": t("Amount"), value: f.amount,
       oninput: e => { f.amount = e.target.value; saveButton.textContent = saveText(); },
     }),
     quick.length > 0 && h("div", { class: "chips" }, quick.map(q => {
@@ -174,31 +177,31 @@ function addView() {
       }, subcategory ? names().subcategory(category, subcategory) : names().category(category));
     })),
     h("div", { class: "card" },
-      choice("Category", "category", core.choices(known, meta.categories, f.type), true, names().category),
-      choice("Subcategory", "subcategory", core.choices(known, meta.categories, f.type, f.category), true, x => names().subcategory(f.category, x)),
-      f.type !== "income" && choice(f.type === "transfer" ? "From" : "Account", "from", accounts(), false),
-      f.type !== "expense" && choice(f.type === "transfer" ? "To" : "Account", "to", accounts(), false),
-      h("label", {}, h("span", {}, "Date"), h("input", { type: "date", id: "f-date", value: f.date, oninput: e => { f.date = e.target.value; } })),
-      h("label", {}, h("span", {}, "Note"), h("input", { value: f.note, id: "f-note", autocomplete: "off", oninput: e => { f.note = e.target.value; } }))),
+      choice(t("Category"), "category", core.choices(known, meta.categories, f.type), true, names().category),
+      choice(t("Subcategory"), "subcategory", core.choices(known, meta.categories, f.type, f.category), true, x => names().subcategory(f.category, x)),
+      f.type !== "income" && choice(f.type === "transfer" ? t("From") : t("Account"), "from", accounts(), false),
+      f.type !== "expense" && choice(f.type === "transfer" ? t("To") : t("Account"), "to", accounts(), false),
+      h("label", {}, h("span", {}, t("Date")), h("input", { type: "date", id: "f-date", value: f.date, oninput: e => { f.date = e.target.value; } })),
+      h("label", {}, h("span", {}, t("Note")), h("input", { value: f.note, id: "f-note", autocomplete: "off", oninput: e => { f.note = e.target.value; } }))),
     saveButton,
-    f.original && h("button", { class: "wide", onclick: () => { form = null; show("history"); } }, "Cancel"),
+    f.original && h("button", { class: "wide", onclick: () => { form = null; show("history"); } }, t("Cancel")),
     f.original && h("button", {
       class: "wide link bad", onclick: guard(async () => {
         const old = f.original;
         await remove(old);
         form = null;
         show("history");
-        toast("Deleted", "Undo", guard(async () => { await put(old); render(); }));
+        toast(t("Deleted"), t("Undo"), guard(async () => { await put(old); render(); }));
       }),
-    }, "Delete entry"),
+    }, t("Delete entry")),
   ];
 }
 
 async function saveForm() {
   const f = form, cents = core.parseAmount(f.amount), clean = x => x.trim();
-  const problem = !cents ? "Enter an amount, such as 12,50" : !clean(f.category) ? "Choose a category"
-    : f.type !== "income" && !f.from || f.type !== "expense" && !f.to ? "Choose an account"
-    : f.type === "transfer" && f.from === f.to ? "Choose two different accounts" : !/^\d{4}-\d\d-\d\d$/.test(f.date) ? "Choose a date" : null;
+  const problem = !cents ? t("Enter an amount, such as 12,50") : !clean(f.category) ? t("Choose a category")
+    : f.type !== "income" && !f.from || f.type !== "expense" && !f.to ? t("Choose an account")
+    : f.type === "transfer" && f.from === f.to ? t("Choose two different accounts") : !/^\d{4}-\d\d-\d\d$/.test(f.date) ? t("Choose a date") : null;
   if (problem) { toast(problem); return; }
   const now = new Date(), old = f.original, category = names().categoryKey(clean(f.category)); // a typed name may already exist
   const entry = {
@@ -211,14 +214,14 @@ async function saveForm() {
   try { await put(entry); } catch (e) { $("save").disabled = false; throw e; }
   form = null;
   if (old) show("history"); else render();
-  toast(`Saved ${money(cents)}`, "Undo", guard(async () => { await (old ? put({ ...old, modified: entries.find(e => e.id === old.id).modified }) : remove(entry)); render(); }));
+  toast(tf("Saved {0}", money(cents)), t("Undo"), guard(async () => { await (old ? put({ ...old, modified: entries.find(e => e.id === old.id).modified }) : remove(entry)); render(); }));
 }
 
 function backupReminder() {
   const days = meta.lastBackup ? (Date.now() - Date.parse(meta.lastBackup)) / 864e5 : Infinity;
   if (!meta.changes || (days < 3 && meta.changes < 10)) return null;
   return h("div", { class: "card warn" }, h("button", { class: "row", onclick: () => show("backup") },
-    h("span", {}, `${meta.changes === 1 ? "1 change is" : meta.changes + " changes are"} not backed up`), "Back up ›"));
+    h("span", {}, meta.changes === 1 ? t("1 change is not backed up") : tf("{0} changes are not backed up", meta.changes)), t("Back up ›")));
 }
 
 // ---- history ----
@@ -239,12 +242,12 @@ function historyView() {
         h("span", {}, subcategory(e) || category(e), h("small", {}, [category(e), transfer ? `${e.from} → ${e.to}` : e.from || e.to, e.note].filter(Boolean).join(" · "))),
         h("span", { class: "num" + (out || transfer ? "" : " good") }, (out ? "−" : transfer ? "" : "+") + money(e.cents))));
     }
-    list.replaceChildren(h("p", { class: "quiet" }, `${found.length.toLocaleString()} entries`), ...cards.values(),
-      found.length > limit ? h("button", { class: "wide", onclick: () => { limit += 200; fill(); } }, "Show more") : "");
+    list.replaceChildren(h("p", { class: "quiet" }, tf("{0} entries", found.length.toLocaleString())), ...cards.values(),
+      found.length > limit ? h("button", { class: "wide", onclick: () => { limit += 200; fill(); } }, t("Show more")) : "");
   };
   fill();
-  return [h("h1", {}, "History"), h("input", {
-    class: "search", type: "search", placeholder: "Search category, account, note, amount", value: search, "aria-label": "Search",
+  return [h("h1", {}, t("History")), h("input", {
+    class: "search", type: "search", placeholder: t("Search category, account, note, amount"), value: search, "aria-label": t("Search"),
     oninput: e => { search = e.target.value; limit = 100; fill(); },
   }), list];
 }
@@ -263,7 +266,7 @@ function reportsView() {
   const dates = entries.filter(e => !e.opening).map(e => e.date), current = now.slice(0, period.length);
   const first = dates.reduce((a, b) => (b < a ? b : a), now).slice(0, period.length), last = dates.reduce((a, b) => (b > a ? b : a), now).slice(0, period.length);
   const go = p => { period = p; openCategory = null; render(); };
-  const t = core.totals(entries, period, meta.categories), saved = t.income - t.expense;
+  const t_ = core.totals(entries, period, meta.categories), saved = t_.income - t_.expense;
   const row = (name, cents, cls = "", note) => h("div", { class: "row" }, h("span", {}, name, note && h("small", {}, note)), h("span", { class: "num " + cls }, money(cents)));
 
   // twelve columns ending with the chosen month, or the months of the chosen year; a tap opens that month
@@ -294,55 +297,55 @@ function reportsView() {
     },
   }, h("span", {}, label(g, inner) || "–"), h("span", { class: "num" }, whole(g.cents)), h("span", { class: "track" }, h("i", { style: `width: ${Math.max(0, g.cents) / most * 100}%` })));
 
-  return [h("h1", {}, "Reports"),
-    h("div", { class: "segments" }, [["Month", false], ["Year", true]].map(([label, y]) => h("button", {
+  return [h("h1", {}, t("Reports")),
+    h("div", { class: "segments" }, [[t("Month"), false], [t("Year"), true]].map(([lbl, y]) => h("button", {
       "aria-pressed": yearly === y, onclick: () => yearly !== y && go(y ? period.slice(0, 4) : period === now.slice(0, 4) ? now.slice(0, 7) : period + "-12"),
-    }, label))),
-    h("div", { class: "stepper" }, h("button", { "aria-label": "Earlier", disabled: period <= first, onclick: () => go(core.shift(period, -1)) }, "‹"),
-      h("b", {}, periodName(period)), h("button", { "aria-label": "Later", disabled: period >= (last > current ? last : current), onclick: () => go(core.shift(period, 1)) }, "›")),
-    h("div", { class: "card" }, row("Income", t.income), row("Expenses, refunds deducted", t.expense),
-      row("Saved", saved, saved < 0 ? "bad" : "good", t.income > 0 && saved > 0 ? `${Math.round(saved / t.income * 100)} % of income` : saved < 0 && period === now.slice(0, 7) && "The month is not over yet"), t.investment > 0 && row("of which invested", t.investment)),
-    h("div", { class: "segments", id: "topics" }, Object.entries(TOPICS).map(([k, label]) => h("button", { "aria-pressed": topic === k, onclick: () => { topic = k; openCategory = null; render(); } }, label))),
-    h("div", { class: "card" }, h("h2", {}, yearly ? `${TOPICS[topic]} by month in ${period}` : `${TOPICS[topic]}, last 12 months`), chart,
-      known.length > 1 && h("p", { class: "quiet" }, `Average of complete months: ${whole(average)}. Tap a month to open it.`)),
-    topic !== "saved" && h("div", { class: "card" }, h("h2", {}, `${TOPICS[topic]} by category`),
-      groups.length ? groups.map(g => [bar(g), g.name === openCategory && core.spending(entries, period, g.name, meta.categories, income).map(s => bar(s, true))]).flat(2) : h("p", { class: "quiet" }, `No ${income ? "income" : "expenses"} in this period.`))];
+    }, lbl))),
+    h("div", { class: "stepper" }, h("button", { "aria-label": t("Earlier"), disabled: period <= first, onclick: () => go(core.shift(period, -1)) }, "‹"),
+      h("b", {}, periodName(period)), h("button", { "aria-label": t("Later"), disabled: period >= (last > current ? last : current), onclick: () => go(core.shift(period, 1)) }, "›")),
+    h("div", { class: "card" }, row(t("Income"), t_.income), row(t("Expenses, refunds deducted"), t_.expense),
+      row(t("Saved"), saved, saved < 0 ? "bad" : "good", t_.income > 0 && saved > 0 ? tf("{0} % of income", Math.round(saved / t_.income * 100)) : saved < 0 && period === now.slice(0, 7) && t("The month is not over yet")), t_.investment > 0 && row(t("of which invested"), t_.investment)),
+    h("div", { class: "segments", id: "topics" }, Object.entries(TOPICS).map(([k, lbl]) => h("button", { "aria-pressed": topic === k, onclick: () => { topic = k; openCategory = null; render(); } }, t(lbl)))),
+    h("div", { class: "card" }, h("h2", {}, yearly ? tf("{0} by month in {1}", t(TOPICS[topic]), period) : tf("{0}, last 12 months", t(TOPICS[topic]))), chart,
+      known.length > 1 && h("p", { class: "quiet" }, tf("Average of complete months: {0}. Tap a month to open it.", whole(average)))),
+    topic !== "saved" && h("div", { class: "card" }, h("h2", {}, tf("{0} by category", t(TOPICS[topic]))),
+      groups.length ? groups.map(g => [bar(g), g.name === openCategory && core.spending(entries, period, g.name, meta.categories, income).map(s => bar(s, true))]).flat(2) : h("p", { class: "quiet" }, income ? t("No income in this period.") : t("No expenses in this period.")))];
 }
 
 // ---- accounts ----
 
 function accountsView() {
   const all = [...core.balances(entries)].sort((a, b) => b[1] - a[1]);
-  const month = today().slice(0, 7), t = core.totals(entries, month, meta.categories);
+  const month = today().slice(0, 7), tot = core.totals(entries, month, meta.categories);
   const row = (name, cents, strong) => h("div", { class: "row" }, h(strong ? "b" : "span", {}, name), h(strong ? "b" : "span", { class: "num" + (cents < 0 ? " bad" : "") }, money(cents)));
   if (!all.length) return welcome();
   if (correcting && all.some(([n]) => n === correcting)) return correctView(correcting, all.find(([n]) => n === correcting)[1]);
-  const name = h("input", { placeholder: "Name", "aria-label": "Account name", id: "account-name" });
+  const name = h("input", { placeholder: t("Name"), "aria-label": t("Account name"), id: "account-name" });
   const start = h("input", { placeholder: "0,00", inputMode: "decimal", id: "account-start" });
   return [
-    h("h1", {}, "Accounts"),
+    h("h1", {}, t("Accounts")),
     h("div", { class: "card" }, all.map(([n, c]) => h("button", { class: "row", onclick: () => { correcting = n; render(); $("view").scrollTop = 0; } },
-      h("span", {}, n), h("span", { class: "num" + (c < 0 ? " bad" : "") }, money(c)), h("span", { class: "quiet", "aria-hidden": "true" }, "›"))), row("Total", all.reduce((s, x) => s + x[1], 0), true)),
+      h("span", {}, n), h("span", { class: "num" + (c < 0 ? " bad" : "") }, money(c)), h("span", { class: "quiet", "aria-hidden": "true" }, "›"))), row(t("Total"), all.reduce((s, x) => s + x[1], 0), true)),
     wealthCard(),
-    h("div", { class: "card" }, h("h2", {}, "This month"), row("Income", t.income), row("Expenses, refunds deducted", t.expense), row("Invested", t.investment)),
-    h("div", { class: "card" }, h("h2", {}, "Add an account"),
-      h("label", {}, h("span", {}, "Name"), name), h("label", {}, h("span", {}, "Balance now"), start),
+    h("div", { class: "card" }, h("h2", {}, t("This month")), row(t("Income"), tot.income), row(t("Expenses, refunds deducted"), tot.expense), row(t("Invested"), tot.investment)),
+    h("div", { class: "card" }, h("h2", {}, t("Add an account")),
+      h("label", {}, h("span", {}, t("Name")), name), h("label", {}, h("span", {}, t("Balance now")), start),
       h("button", {
         class: "wide", onclick: guard(async () => {
           const account = name.value.trim(), cents = start.value.trim() ? core.parseAmount(start.value) : 0;
-          if (!account || accounts().includes(account)) return toast(account ? "That account already exists" : "Enter a name");
-          if (cents === null) return toast("Enter the balance as a number, such as 12,50");
+          if (!account || accounts().includes(account)) return toast(account ? t("That account already exists") : t("Enter a name"));
+          if (cents === null) return toast(t("Enter the balance as a number, such as 12,50"));
           await put({ id: crypto.randomUUID(), n: nextNumber(), opening: true, date: "", time: "", cents, category: "", subcategory: "", from: "", to: account, note: "" });
           form = null;
           render();
         }),
-      }, "Add account")),
+      }, t("Add account"))),
   ];
 }
 
 function correctView(account, balance) {
   const close = () => { correcting = null; render(); };
-  const amount = h("input", { class: "amount", id: "real-balance", inputMode: "decimal", placeholder: "0,00", autocomplete: "off", "aria-label": "Real balance", oninput: () => preview() });
+  const amount = h("input", { class: "amount", id: "real-balance", inputMode: "decimal", placeholder: "0,00", autocomplete: "off", "aria-label": t("Real balance"), oninput: () => preview() });
   // the number keypad of the iPhone has no minus sign
   const below = h("input", { type: "checkbox", id: "below-zero", checked: balance < 0, onchange: () => preview() });
   const result = h("p", { class: "quiet", id: "correction" });
@@ -351,35 +354,35 @@ function correctView(account, balance) {
     return cents === null ? null : cents && (minus || below.checked) ? -cents : cents;
   };
   function preview() {
-    const t = target();
-    result.textContent = t === null ? "" : t === balance ? "The balance is already right." : `Will be corrected by ${t > balance ? "+" : "−"}${money(Math.abs(t - balance))}`;
+    const val = target();
+    result.textContent = val === null ? "" : val === balance ? t("The balance is already right.") : tf("Will be corrected by {0}{1}", val > balance ? "+" : "−", money(Math.abs(val - balance)));
   }
-  return [h("h1", {}, "Correct balance"),
+  return [h("h1", {}, t("Correct balance")),
     h("div", { class: "card" }, h("div", { class: "row" }, h("span", {}, account), h("span", { class: "num" + (balance < 0 ? " bad" : "") }, money(balance))),
-      h("p", { class: "quiet" }, "First enter any missing transactions. Then type the real balance, for example from your bank. The difference goes into the account's opening balance, so it does not count as income or an expense. Earlier balances change by the same amount.")),
+      h("p", { class: "quiet" }, t("First enter any missing transactions. Then type the real balance, for example from your bank. The difference goes into the account's opening balance, so it does not count as income or an expense. Earlier balances change by the same amount."))),
     amount,
-    h("div", { class: "card" }, h("label", {}, h("span", {}, "Below zero"), below)),
+    h("div", { class: "card" }, h("label", {}, h("span", {}, t("Below zero")), below)),
     result,
     h("button", {
       class: "primary", onclick: guard(async ev => {
-        const t = target();
-        if (t === null) return toast("Enter the balance as a number, such as 12,50");
+        const val = target();
+        if (val === null) return toast(t("Enter the balance as a number, such as 12,50"));
         const now = core.balances(entries).get(account) ?? 0; // a sync may have changed it since this page was drawn
-        if (now !== balance) { render(); return toast("The balance has just changed. Please check it again."); }
-        if (t === now) return close();
+        if (now !== balance) { render(); return toast(t("The balance has just changed. Please check it again.")); }
+        if (val === now) return close();
         ev.target.disabled = true;
         const old = entries.find(e => e.opening && (e.from === account || e.to === account));
-        const entry = { id: crypto.randomUUID(), n: nextNumber(), ...core.openingFor(entries, account, t) };
+        const entry = { id: crypto.randomUUID(), n: nextNumber(), ...core.openingFor(entries, account, val) };
         try { await put(entry); } catch (e) { ev.target.disabled = false; throw e; }
         close();
-        toast(`${account} is now ${money(t)}`, "Undo", guard(async () => {
+        toast(tf("{0} is now {1}", account, money(val)), t("Undo"), guard(async () => {
           const current = entries.find(e => e.id === entry.id);
           if (old) await put({ ...old, modified: current?.modified ?? "" }); else if (current) await remove(current);
           render();
         }));
       }),
-    }, "Correct balance"),
-    h("button", { class: "wide", onclick: close }, "Cancel")];
+    }, t("Correct balance")),
+    h("button", { class: "wide", onclick: close }, t("Cancel"))];
 }
 
 // ---- investments ----
@@ -409,35 +412,35 @@ function wealthCard() {
   const p = portfolio();
   if (!p) return null;
   return h("div", { class: "card" }, h("button", { class: "row", onclick: () => show("investments") },
-    h("span", {}, h("b", {}, "Total wealth"), h("small", {}, "With your investments")), h("b", { class: "num" }, amountOf(invest.wealth(p, entries, core.balances(entries)).total)), h("span", { class: "quiet", "aria-hidden": "true" }, "›")));
+    h("span", {}, h("b", {}, t("Total wealth")), h("small", {}, t("With your investments"))), h("b", { class: "num" }, amountOf(invest.wealth(p, entries, core.balances(entries)).total)), h("span", { class: "quiet", "aria-hidden": "true" }, "›")));
 }
 
 function investmentsView() {
-  const p = portfolio(), back = h("button", { class: "wide", onclick: () => show("accounts") }, "Back");
-  if (!p) return [h("h1", {}, "Investments"), h("p", {}, "There is no broker data in your file."), back];
+  const p = portfolio(), back = h("button", { class: "wide", onclick: () => show("accounts") }, t("Back"));
+  if (!p) return [h("h1", {}, t("Investments")), h("p", {}, t("There is no broker data in your file.")), back];
   const w = invest.wealth(p, entries, core.balances(entries)), open = p.holdings.filter(x => x.open), priced = open.filter(x => x.price);
   const worth = open.reduce((s, x) => s + x.worth, 0), gain = priced.reduce((s, x) => s + x.worth - x.cost, 0), cost = priced.reduce((s, x) => s + x.cost, 0);
   const change = (g, c) => `${g < 0 ? "▼ −" : "▲ +"}${amountOf(Math.abs(g))}${c > 0 ? ` (${(Math.abs(g) / c * 100).toLocaleString(undefined, { maximumFractionDigits: 1 })} %)` : ""}`;
   const times = priced.map(x => x.price.time).sort();
   const lines = [...p.lines].reverse();
   return [
-    h("h1", {}, "Investments"),
-    h("button", { class: "primary", onclick: () => { trade = newTrade(); show("trade"); } }, "New trade"),
-    h("div", { class: "card spaced" }, pair("Total wealth", amountOf(w.total), true), pair("Securities", amountOf(worth)),
-      w.brokers.flatMap(b => [Math.abs(b.cash) >= 0.005 && pair(`${b.broker}: cash`, amountOf(b.cash)), Math.abs(b.savings) >= 0.005 && pair(`${b.broker}: savings`, amountOf(b.savings))]),
-      pair("All other accounts", amountOf(w.other))),
-    h("div", { class: "card" }, h("h2", {}, "Securities"),
-      priced.length > 0 && pair("Gain", change(gain, cost), false, gain < 0 ? "bad" : "good"),
+    h("h1", {}, t("Investments")),
+    h("button", { class: "primary", onclick: () => { trade = newTrade(); show("trade"); } }, t("New trade")),
+    h("div", { class: "card spaced" }, pair(t("Total wealth"), amountOf(w.total), true), pair(t("Securities"), amountOf(worth)),
+      w.brokers.flatMap(b => [Math.abs(b.cash) >= 0.005 && pair(tf("{0}: cash", b.broker), amountOf(b.cash)), Math.abs(b.savings) >= 0.005 && pair(tf("{0}: savings", b.broker), amountOf(b.savings))]),
+      pair(t("All other accounts"), amountOf(w.other))),
+    h("div", { class: "card" }, h("h2", {}, t("Securities")),
+      priced.length > 0 && pair(t("Gain"), change(gain, cost), false, gain < 0 ? "bad" : "good"),
       open.map(x => h("div", { class: "row" },
-        h("span", {}, x.name, h("small", {}, `${sharesText(x.shares)} × ${x.price ? amountOf(x.price.value) : "no price"} · ${x.broker}`)),
-        h("span", { class: "num right" }, amountOf(x.worth), x.price ? h("small", { class: x.worth < x.cost ? "bad" : "good" }, change(x.worth - x.cost, x.cost)) : h("small", {}, "what you paid"))))),
-    h("p", { class: "quiet" }, `${times.length ? `Prices of ${shortDay(times.at(-1))}. ` : "No prices yet. "}Update prices on your PC brings new ones. Exports reach to ${Object.entries(p.last).sort().map(([b, d]) => `${shortDay(d)} (${b})`).join(", ")}.`),
-    p.skipped > 0 && h("p", { class: "quiet" }, `Lines not understood and missing here: ${p.skipped}`),
-    lines.length > 0 && h("div", { class: "card" }, h("h2", {}, "My trades"), lines.map(({ trade: t, state }) => h("button", {
-      class: "row", onclick: () => { if (state === "counted") { trade = oldTrade(t); show("trade"); } else removeTrade(t); },
-    }, h("span", {}, t.name, h("small", {}, [shortDay(t.date), t.plan ? "Savings plan" : TRADES[t.type], t.broker,
-      { "in-export": "in the export now", "not-in-export": "not found in the export, not counted", "no-export": "not counted, no export" }[state]].filter(Boolean).join(" · "))),
-      h("span", { class: "num" }, amountOf(t.amount)), h("span", { class: "quiet", "aria-hidden": "true" }, state === "counted" ? "›" : "Delete")))),
+        h("span", {}, x.name, h("small", {}, `${sharesText(x.shares)} × ${x.price ? amountOf(x.price.value) : t("no price")} · ${x.broker}`)),
+        h("span", { class: "num right" }, amountOf(x.worth), x.price ? h("small", { class: x.worth < x.cost ? "bad" : "good" }, change(x.worth - x.cost, x.cost)) : h("small", {}, t("what you paid")))))),
+    h("p", { class: "quiet" }, `${times.length ? tf("Prices of {0}. ", shortDay(times.at(-1))) : t("No prices yet. ")}${t("Update prices on your PC brings new ones.")} ${tf("Exports reach to {0}.", Object.entries(p.last).sort().map(([b, d]) => `${shortDay(d)} (${b})`).join(", "))}`),
+    p.skipped > 0 && h("p", { class: "quiet" }, tf("Lines not understood and missing here: {0}", p.skipped)),
+    lines.length > 0 && h("div", { class: "card" }, h("h2", {}, t("My trades")), lines.map(({ trade: tr, state }) => h("button", {
+      class: "row", onclick: () => { if (state === "counted") { trade = oldTrade(tr); show("trade"); } else removeTrade(tr); },
+    }, h("span", {}, tr.name, h("small", {}, [shortDay(tr.date), tr.plan ? t("Savings plan") : t(TRADES[tr.type]), tr.broker,
+      { "in-export": t("in the export now"), "not-in-export": t("not found in the export, not counted"), "no-export": t("not counted, no export") }[state]].filter(Boolean).join(" · "))),
+      h("span", { class: "num" }, amountOf(tr.amount)), h("span", { class: "quiet", "aria-hidden": "true" }, state === "counted" ? "›" : t("Delete"))))),
     back,
   ];
 }
@@ -452,13 +455,13 @@ const oldTrade = t => {
     shares: local(t.record.shares), amount: t.amount.toFixed(2), tax: t.tax ? t.tax.toFixed(2) : "", plan: t.plan };
 };
 
-async function removeTrade(t) {
-  const saved = portfolio().lines.map(l => l.trade).filter(x => x.id !== t.id);
-  if (invest.portfolio(meta.investments, saved).oversold) return toast("First delete the sale of these shares.");
-  const before = await putRecord(`own|${t.id}`, null);
+async function removeTrade(tr) {
+  const saved = portfolio().lines.map(l => l.trade).filter(x => x.id !== tr.id);
+  if (invest.portfolio(meta.investments, saved).oversold) return toast(t("First delete the sale of these shares."));
+  const before = await putRecord(`own|${tr.id}`, null);
   trade = null;
   show("investments");
-  toast("Deleted", "Undo", guard(async () => { await putRecord(`own|${t.id}`, before); render(); }));
+  toast(t("Deleted"), t("Undo"), guard(async () => { await putRecord(`own|${tr.id}`, before); render(); }));
 }
 
 /** Shares held there, not counting the sale that is being changed. */
@@ -476,35 +479,35 @@ function tradeView() {
   const hint = h("p", { class: "quiet", id: "t-hint" });
   const preview = () => {
     const shares = Number(invest.parseShares(f.shares) ?? 0), cents = core.parseAmount(f.amount), price = f.other ? null : p.prices[f.isin];
-    hint.textContent = f.type === "Dividend" ? "" : [f.estimated && "The shares are only an estimate. Please correct them.",
-      shares && cents && `That is ${amountOf((cents + taxOf(f)) / 100 / shares)} per share.`, price && `Last known price: ${amountOf(price.value)} on ${shortDay(price.time)}.`,
-      f.type === "Sell" && f.isin && `You hold ${sharesText(heldShares(f))} shares.`].filter(Boolean).join(" ");
+    hint.textContent = f.type === "Dividend" ? "" : [f.estimated && t("The shares are only an estimate. Please correct them."),
+      shares && cents && tf("That is {0} per share.", amountOf((cents + taxOf(f)) / 100 / shares)), price && tf("Last known price: {0} on {1}.", amountOf(price.value), shortDay(price.time)),
+      f.type === "Sell" && f.isin && tf("You hold {0} shares.", sharesText(heldShares(f)))].filter(Boolean).join(" ");
   };
   const text = (label, name, props = {}) => h("label", {}, h("span", {}, label), h("input", { id: "t-" + name, value: f[name], autocomplete: "off", ...props,
     oninput: e => { f[name] = e.target.value; if (name === "shares") f.estimated = false; preview(); } }));
   const view = [
-    h("h1", {}, f.old ? "Change trade" : "New trade"),
+    h("h1", {}, f.old ? t("Change trade") : t("New trade")),
     plans.length > 0 && h("div", { class: "chips" }, plans.map(d => h("button", { onclick: () => {
       trade = { ...newTrade(), broker: d.broker, isin: d.isin, date: d.due > today() ? today() : d.due, amount: d.amount.toFixed(2), plan: true, estimated: true,
         shares: d.price ? (d.amount / d.price).toFixed(6).replace(".", (1.5).toLocaleString()[1]) : "" };
       render();
-    } }, `${d.name}, ${amountOf(d.amount)}, due about ${shortDay(d.due)}`))),
-    h("div", { class: "segments" }, Object.entries(TRADES).map(([t, label]) => h("button", { "aria-pressed": f.type === t, onclick: () => { f.type = t; if (t === "Sell") f.other = false; render(); } }, label))),
+    } }, tf("{0}, {1}, due about {2}", d.name, amountOf(d.amount), shortDay(d.due))))),
+    h("div", { class: "segments" }, Object.entries(TRADES).map(([tp, label]) => h("button", { "aria-pressed": f.type === tp, onclick: () => { f.type = tp; if (tp === "Sell") f.other = false; render(); } }, t(label)))),
     h("div", { class: "card" },
-      h("label", {}, h("span", {}, "Broker"), h("select", { id: "t-broker", onchange: e => { f.broker = e.target.value; render(); } }, Object.keys(p.last).sort().map(b => h("option", { value: b, selected: b === f.broker }, b)))),
-      h("label", {}, h("span", {}, "Security"), h("select", { id: "t-isin", onchange: e => { f.other = e.target.value === "\n"; f.isin = f.other ? "" : e.target.value; render(); } },
+      h("label", {}, h("span", {}, t("Broker")), h("select", { id: "t-broker", onchange: e => { f.broker = e.target.value; render(); } }, Object.keys(p.last).sort().map(b => h("option", { value: b, selected: b === f.broker }, b)))),
+      h("label", {}, h("span", {}, t("Security")), h("select", { id: "t-isin", onchange: e => { f.other = e.target.value === "\n"; f.isin = f.other ? "" : e.target.value; render(); } },
         h("option", { value: "", selected: !f.isin && !f.other }, "–"), [...known].sort((a, b) => a[1].localeCompare(b[1])).map(([isin, name]) => h("option", { value: isin, selected: isin === f.isin }, name)),
-        f.type !== "Sell" && h("option", { value: "\n", selected: f.other }, "＋ Another security…"))),
-      f.other && [text("ISIN", "otherIsin", { autocapitalize: "characters", placeholder: "DE0007164600" }), text("Name", "otherName")],
-      text("Date", "date", { type: "date" }),
-      f.type !== "Dividend" && text("Shares", "shares", { inputMode: "decimal" }),
-      text(f.type === "Buy" ? "Total paid" : "Received", "amount", { inputMode: "decimal", placeholder: "0,00" }),
-      f.type === "Sell" && text("Tax withheld", "tax", { inputMode: "decimal", placeholder: "optional" }),
-      f.type === "Buy" && h("label", { class: "check" }, h("span", {}, "Savings plan, collected from my bank account"), h("input", { type: "checkbox", id: "t-plan", checked: f.plan, onchange: e => { f.plan = e.target.checked; } }))),
+        f.type !== "Sell" && h("option", { value: "\n", selected: f.other }, t("＋ Another security…")))),
+      f.other && [text("ISIN", "otherIsin", { autocapitalize: "characters", placeholder: "DE0007164600" }), text(t("Name"), "otherName")],
+      text(t("Date"), "date", { type: "date" }),
+      f.type !== "Dividend" && text(t("Shares"), "shares", { inputMode: "decimal" }),
+      text(f.type === "Buy" ? t("Total paid") : t("Received"), "amount", { inputMode: "decimal", placeholder: "0,00" }),
+      f.type === "Sell" && text(t("Tax withheld"), "tax", { inputMode: "decimal", placeholder: t("optional") }),
+      f.type === "Buy" && h("label", { class: "check" }, h("span", {}, t("Savings plan, collected from my bank account")), h("input", { type: "checkbox", id: "t-plan", checked: f.plan, onchange: e => { f.plan = e.target.checked; } }))),
     hint,
-    h("button", { class: "primary", id: "t-save", onclick: guard(saveTrade) }, "Save"),
-    h("button", { class: "wide", onclick: () => { trade = null; show("investments"); } }, "Cancel"),
-    f.old && h("button", { class: "wide link bad", onclick: guard(() => removeTrade(f.old)) }, "Delete trade"),
+    h("button", { class: "primary", id: "t-save", onclick: guard(saveTrade) }, t("Save")),
+    h("button", { class: "wide", onclick: () => { trade = null; show("investments"); } }, t("Cancel")),
+    f.old && h("button", { class: "wide link bad", onclick: guard(() => removeTrade(f.old)) }, t("Delete trade")),
   ];
   preview();
   return view;
@@ -515,27 +518,27 @@ const taxOf = f => (f.type === "Sell" ? core.parseAmount(f.tax) ?? 0 : 0);
 async function saveTrade() {
   const f = trade, p = portfolio(), until = p.last[f.broker].slice(0, 10), isin = f.other ? f.otherIsin.replace(/\s/g, "").toUpperCase() : f.isin;
   const name = f.other ? f.otherName.trim() : p.holdings.find(x => x.isin === isin)?.name, shares = f.type === "Dividend" ? "0" : invest.parseShares(f.shares), cents = core.parseAmount(f.amount);
-  const problem = !isin && !f.other ? "Choose a security" : !invest.isIsin(isin) ? "Please check the ISIN for typing mistakes" : !name ? "Enter a name"
-    : !/^\d{4}-\d\d-\d\d$/.test(f.date) ? "Choose a date" : f.date > today() ? "The date is in the future" : f.date < until ? `Your ${f.broker} export already covers this day, up to ${shortDay(until)}`
-    : !shares ? "Enter the number of shares, such as 10 or 1,554533" : !cents ? "Enter the amount, such as 125,00" : f.type === "Sell" && f.tax.trim() && core.parseAmount(f.tax) === null ? "Enter the tax as an amount, or leave it empty"
-    : f.type === "Sell" && Number(shares) > heldShares(f) + 0.0000005 ? `You hold only ${sharesText(heldShares(f))} shares there` : null;
+  const problem = !isin && !f.other ? t("Choose a security") : !invest.isIsin(isin) ? t("Please check the ISIN for typing mistakes") : !name ? t("Enter a name")
+    : !/^\d{4}-\d\d-\d\d$/.test(f.date) ? t("Choose a date") : f.date > today() ? t("The date is in the future") : f.date < until ? tf("Your {0} export already covers this day, up to {1}", f.broker, shortDay(until))
+    : !shares ? t("Enter the number of shares, such as 10 or 1,554533") : !cents ? t("Enter the amount, such as 125,00") : f.type === "Sell" && f.tax.trim() && core.parseAmount(f.tax) === null ? t("Enter the tax as an amount, or leave it empty")
+    : f.type === "Sell" && Number(shares) > heldShares(f) + 0.0000005 ? tf("You hold only {0} shares there", sharesText(heldShares(f))) : null;
   if (problem) return toast(problem);
-  const t = { broker: f.broker, date: f.date, type: f.type, isin, name, shares, cents, taxCents: taxOf(f), plan: f.type === "Buy" && f.plan,
+  const tr = { broker: f.broker, date: f.date, type: f.type, isin, name, shares, cents, taxCents: taxOf(f), plan: f.type === "Buy" && f.plan,
     known: f.old?.broker === f.broker ? f.old.known : p.last[f.broker], entered: f.old?.entered ?? `${today()}T${new Date().toTimeString().slice(0, 8)}` };
-  const id = f.old?.id ?? crypto.randomUUID(), record = invest.record(t), each = (cents + t.taxCents) / 100 / Number(shares), last = p.prices[isin]?.value;
-  const typed = { ...t, id, shares: Number(shares), amount: cents / 100, tax: t.taxCents / 100 };
-  if (invest.portfolio(meta.investments, [...p.lines.map(l => l.trade).filter(x => x.id !== id), typed]).oversold) return toast("That does not fit: more shares would be sold than you held at that time");
+  const id = f.old?.id ?? crypto.randomUUID(), record = invest.record(tr), each = (cents + tr.taxCents) / 100 / Number(shares), last = p.prices[isin]?.value;
+  const typed = { ...tr, id, shares: Number(shares), amount: cents / 100, tax: tr.taxCents / 100 };
+  if (invest.portfolio(meta.investments, [...p.lines.map(l => l.trade).filter(x => x.id !== id), typed]).oversold) return toast(t("That does not fit: more shares would be sold than you held at that time"));
   const same = p.moves.find(m => m.own !== id && invest.matches(typed, m));
-  const doubts = [f.estimated && "The number of shares is still the estimate.", same && `The same trade is already there on ${shortDay(same.date)}.`,
-    f.type !== "Dividend" && last && (each / last < 0.6 || each / last > 1.7) && `${amountOf(each)} per share is far from the last known price.`].filter(Boolean);
+  const doubts = [f.estimated && t("The number of shares is still the estimate."), same && tf("The same trade is already there on {0}.", shortDay(same.date)),
+    f.type !== "Dividend" && last && (each / last < 0.6 || each / last > 1.7) && tf("{0} per share is far from the last known price.", amountOf(each))].filter(Boolean);
   const key = JSON.stringify([record, doubts]);
-  if (doubts.length && f.confirmed !== key) { f.confirmed = key; return toast(`${doubts.join(" ")} If it is right, tap Save again.`); }
+  if (doubts.length && f.confirmed !== key) { f.confirmed = key; return toast(`${doubts.join(" ")} ${t("If it is right, tap Save again.")}`); }
   $("t-save").disabled = true; // a double tap must not save twice
   let before;
   try { before = await putRecord(`own|${id}`, record); } catch (e) { $("t-save").disabled = false; throw e; }
   trade = null;
   show("investments");
-  toast("Trade saved", "Undo", guard(async () => { await putRecord(`own|${id}`, before ?? null); trade = null; show("investments"); }));
+  toast(t("Trade saved"), t("Undo"), guard(async () => { await putRecord(`own|${id}`, before ?? null); trade = null; show("investments"); }));
 }
 
 // ---- backup ----
@@ -544,126 +547,144 @@ const filePicker = (label, run, cls = "wide") => {
   const input = h("input", { type: "file", hidden: true, onchange: guard(async () => { const file = input.files[0]; input.value = ""; if (file) await run(file); }) });
   return h("div", {}, input, h("button", { class: cls, onclick: () => input.click() }, label));
 };
-const importer = cls => filePicker("Import AndroMoney CSV", importCsv, cls);
+const importer = cls => filePicker(t("Import AndroMoney CSV"), importCsv, cls);
 const GUIDE = "https://github.com/holkwen/moneyapp/blob/main/GUIDE.md";
-const guideLink = () => h("p", { class: "quiet" }, h("a", { href: GUIDE, target: "_blank", rel: "noopener noreferrer" }, "Getting started: a short guide"));
-const currencyName = code => { try { return `${code} – ${new Intl.DisplayNames("en", { type: "currency" }).of(code)}`; } catch { return code; } };
+const guideLink = () => h("p", { class: "quiet" }, h("a", { href: GUIDE, target: "_blank", rel: "noopener noreferrer" }, t("Getting started: a short guide")));
+const currencyName = code => { try { return `${code} – ${new Intl.DisplayNames(i18n.code(), { type: "currency" }).of(code)}`; } catch { return code; } };
+
+function uiLanguageSelect() {
+  return h("label", {}, h("span", {}, t("Language")), h("select", {
+    id: "ui-language",
+    onchange: guard(async e => {
+      const uiLanguage = e.target.value;
+      await serial(() => setMeta({ uiLanguage }));
+      await i18n.load(uiLanguage);
+      render();
+    }),
+  }, [["", t("Automatic")], ...i18n.LANGUAGES].map(([code, name]) => h("option", { value: code, selected: code === (meta.uiLanguage || "") }, name))));
+}
 
 function welcome() {
   const used = entries.length > 0 || Object.keys(meta.deleted).length > 0, proposal = used ? meta.currency : core.currencyFor(navigator.language);
   const currency = h("select", { id: "currency", disabled: used }, [...new Set([...core.CURRENCIES, proposal])].map(c => h("option", { value: c, selected: c === proposal }, currencyName(c))));
-  const name = h("input", { placeholder: "Such as Checking or Cash", id: "account-name", autocomplete: "off" }), start = h("input", { placeholder: "0,00", inputMode: "decimal", id: "account-start", autocomplete: "off" });
+  const name = h("input", { placeholder: t("Such as Checking or Cash"), id: "account-name", autocomplete: "off" }), start = h("input", { placeholder: "0,00", inputMode: "decimal", id: "account-start", autocomplete: "off" });
   const starter = h("input", { type: "checkbox", id: "starter", checked: true }), hasCategories = Object.keys(meta.categories).length > 0;
   const begin = guard(async () => {
     const account = name.value.trim(), text = start.value.trim(), cents = text ? core.parseAmount(text) : 0;
-    if (!account) return toast("Enter a name for the account");
-    if (cents === null) return toast("Enter the balance as a number, such as 12,50");
+    if (!account) return toast(t("Enter a name for the account"));
+    if (cents === null) return toast(t("Enter the balance as a number, such as 12,50"));
     if (!accounts().length) {
       await serial(() => setMeta({ currency: currency.value, categories: !hasCategories && starter.checked ? { ...core.STARTER } : meta.categories }));
       await put({ id: crypto.randomUUID(), n: nextNumber(), opening: true, date: "", time: "", cents, category: "", subcategory: "", from: "", to: account, note: "" });
     }
     form = null;
     show("add");
-    toast("Ready. Enter your first expense.");
+    toast(t("Ready. Enter your first expense."));
   });
-  return [h("h1", {}, "Welcome"),
-    h("div", { class: "card" }, h("p", {}, "A personal expense tracker. You enter expenses and income by hand; they stay on this device unless you save a file or turn on sync to your own Google Drive."),
-      h("p", { class: "quiet" }, "This is a private, open-source project, not a bank or payment service. It never asks for bank details."), guideLink()),
+  return [h("h1", {}, t("Welcome")),
+    h("div", { class: "card" }, h("p", {}, t("A personal expense tracker. You enter expenses and income by hand; they stay on this device unless you save a file or turn on sync to your own Google Drive.")),
+      h("p", { class: "quiet" }, t("This is a private, open-source project, not a bank or payment service. It never asks for bank details.")), guideLink()),
     // only Safari on iPhone and iPad has this property; it is true in the home screen app
-    navigator.standalone === false && h("div", { class: "card warn" }, h("p", {}, "First add this page to your home screen: tap Share, then “Add to Home Screen”, and open the app from there."),
-      h("p", { class: "quiet" }, "The home screen app keeps its own data, so what you enter here in Safari would not appear there.")),
-    h("div", { class: "card" }, h("h2", {}, "Start with your first account"),
-      h("label", {}, h("span", {}, "Currency"), currency), h("label", {}, h("span", {}, "Account"), name), h("label", {}, h("span", {}, "Balance now"), start),
-      !hasCategories && h("label", { class: "check" }, h("span", {}, "Add common categories"), starter),
-      !used && h("p", { class: "quiet" }, "The currency cannot be changed later. You can add more accounts and categories at any time."),
-      h("button", { class: "primary", onclick: begin }, "Start")),
-    h("div", { class: "card" }, h("h2", {}, "Already have data?"), filePicker("Restore a backup", openBackup), importer()), aboutLink()];
+    navigator.standalone === false && h("div", { class: "card warn" }, h("p", {}, t("First add this page to your home screen: tap Share, then “Add to Home Screen”, and open the app from there.")),
+      h("p", { class: "quiet" }, t("The home screen app keeps its own data, so what you enter here in Safari would not appear there."))),
+    h("div", { class: "card" }, h("h2", {}, t("Start with your first account")),
+      h("label", {}, h("span", {}, t("Currency")), currency), h("label", {}, h("span", {}, t("Account")), name), h("label", {}, h("span", {}, t("Balance now")), start),
+      !hasCategories && h("label", { class: "check" }, h("span", {}, t("Add common categories")), starter),
+      !used && h("p", { class: "quiet" }, t("The currency cannot be changed later. You can add more accounts and categories at any time.")),
+      h("button", { class: "primary", onclick: begin }, t("Start"))),
+    h("div", { class: "card" }, h("h2", {}, t("Already have data?")), filePicker(t("Restore a backup"), openBackup), importer()),
+    h("div", { class: "card" }, uiLanguageSelect()),
+    aboutLink()];
 }
 
 async function importCsv(file) {
   const { entries: imported, currency, skipped } = core.fromAndroMoney(await file.text());
-  if (entries.length && !confirm(`Replace the ${entries.length} entries in this app with ${imported.length} from the file? Anything entered only here will be lost.`)) return;
+  if (entries.length && !confirm(tf("Replace the {0} entries in this app with {1} from the file? Anything entered only here will be lost.", entries.length, imported.length))) return;
   await serial(() => setAll(core.replacement(data(), { schema: 1, currency, entries: imported, deleted: {} }), { changes: imported.length }));
   changed();
   show("accounts");
-  toast(`Imported ${imported.length} entries${skipped ? `, skipped ${skipped} unreadable rows` : ""}. Check what counts as a refund or investment.`, "Categories", () => show("categories"));
+  toast(skipped
+    ? tf("Imported {0} entries, skipped {1} unreadable rows. Check what counts as a refund or investment.", imported.length, skipped)
+    : tf("Imported {0} entries. Check what counts as a refund or investment.", imported.length), t("Categories"), () => show("categories"));
 }
 
 function backupView() {
   if (opened) return openedView();
-  const last = meta.lastBackup ? new Date(meta.lastBackup).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "never";
+  const last = meta.lastBackup ? new Date(meta.lastBackup).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : t("never");
   return [
-    h("h1", {}, "Backup"),
+    h("h1", {}, t("Backup")),
     updateCard(),
     meta.key ? h("div", { class: "card" },
-      h("p", {}, `Last saved: ${last}`),
-      h("p", { class: meta.changes ? "bad" : "good" }, meta.changes ? `Changes not saved to the file: ${meta.changes.toLocaleString()}` : "Everything is saved"),
-      meta.remote && h("p", { class: syncError ? "bad" : "quiet" }, syncError || "Automatic sync with Google Drive is on."),
-      meta.remote && copies > 1 && h("p", { class: "bad" }, `Your Drive has ${copies} files named ${FILE}. The newest one is used; please delete the others.`),
+      h("p", {}, tf("Last saved: {0}", last)),
+      h("p", { class: meta.changes ? "bad" : "good" }, meta.changes ? tf("Changes not saved to the file: {0}", meta.changes.toLocaleString()) : t("Everything is saved")),
+      meta.remote && h("p", { class: syncError ? "bad" : "quiet" }, syncError || t("Automatic sync with Google Drive is on.")),
+      meta.remote && copies > 1 && h("p", { class: "bad" }, tf("Your Drive has {0} files named {1}. The newest one is used; please delete the others.", copies, FILE)),
       meta.remote && h("button", { class: "primary", onclick: guard(async ev => {
         ev.target.disabled = true;
-        try { const n = await remoteSync(); toast(n ? `Changes from other devices: ${n}` : "In sync"); } finally { render(); }
-      }) }, "Sync now"),
-      !meta.tested && h("p", { class: "quiet" }, "Not tested yet. After saving, use “Check or merge a file” once to be sure the file and your password work."),
-      meta.remote ? h("button", { class: "wide", onclick: guard(saveCopy) }, "Save a copy")
-      : phone() ? [h("button", { class: "primary", onclick: guard(saveCopy) }, "Save file"),
-        h("p", { class: "quiet" }, `Choose “Save to Files”, your Google Drive folder, and Replace. If you used another device since, merge ${FILE} below first.`)]
-      : canLink() ? [meta.file ? h("button", { class: "primary", onclick: guard(async () => { const n = await sync(); render(); toast(n ? `Changes from other devices: ${n}` : "In sync"); }) }, `Sync with ${meta.file.name}`)
-        : h("p", { class: "quiet" }, `Keep this app connected to one ${FILE} in your Google Drive folder.`),
-        h("button", { class: "wide", onclick: guard(() => link(false)) }, meta.file ? "Connect a different file" : "Connect an existing file"),
-        !meta.file && h("button", { class: "wide", onclick: guard(() => link(true)) }, "Create a new file"),
-        h("button", { class: "wide link", onclick: guard(saveCopy) }, "Download a copy")]
-      : h("button", { class: "primary", onclick: guard(saveCopy) }, "Download file"),
-      filePicker("Check or merge a file", openBackup)) : passwordCard(),
+        try { const n = await remoteSync(); toast(n ? tf("Changes from other devices: {0}", n) : t("In sync")); } finally { render(); }
+      }) }, t("Sync now")),
+      !meta.tested && h("p", { class: "quiet" }, t("Not tested yet. After saving, use “Check or merge a file” once to be sure the file and your password work.")),
+      meta.remote ? h("button", { class: "wide", onclick: guard(saveCopy) }, t("Save a copy"))
+      : phone() ? [h("button", { class: "primary", onclick: guard(saveCopy) }, t("Save file")),
+        h("p", { class: "quiet" }, tf("Choose “Save to Files”, your Google Drive folder, and Replace. If you used another device since, merge {0} below first.", FILE))]
+      : canLink() ? [meta.file ? h("button", { class: "primary", onclick: guard(async () => { const n = await sync(); render(); toast(n ? tf("Changes from other devices: {0}", n) : t("In sync")); }) }, tf("Sync with {0}", meta.file.name))
+        : h("p", { class: "quiet" }, tf("Keep this app connected to one {0} in your Google Drive folder.", FILE)),
+        h("button", { class: "wide", onclick: guard(() => link(false)) }, meta.file ? t("Connect a different file") : t("Connect an existing file")),
+        !meta.file && h("button", { class: "wide", onclick: guard(() => link(true)) }, t("Create a new file")),
+        h("button", { class: "wide link", onclick: guard(saveCopy) }, t("Download a copy"))]
+      : h("button", { class: "primary", onclick: guard(saveCopy) }, t("Download file")),
+      filePicker(t("Check or merge a file"), openBackup)) : passwordCard(),
     meta.key && remoteCard(),
-    accounts().length > 0 && h("div", { class: "card" }, h("button", { class: "row", onclick: () => show("categories") },
-      h("span", {}, "Categories", h("small", {}, "What counts as an expense, refund or investment")), h("span", { class: "quiet", "aria-hidden": "true" }, "›")),
-    Object.keys(meta.categories).length > 0 && h("label", {}, h("span", {}, "Category names"), h("select", {
-      id: "language", onchange: guard(async e => { const language = e.target.value; await serial(() => setMeta({ language })); render(); }),
-    }, core.LANGUAGES.map(([code, name]) => h("option", { value: code, selected: code === meta.language }, name))))),
-    h("div", { class: "card" }, h("h2", {}, "Bring in data"), !meta.key && filePicker("Restore a backup", openBackup), importer()),
-    meta.key && h("details", { class: "card" }, h("summary", {}, "Change backup password"), h("p", { class: "quiet" }, "Older backups still need the old password."), passwordForm()),
+    h("div", { class: "card" },
+      accounts().length > 0 && h("button", { class: "row", onclick: () => show("categories") },
+        h("span", {}, t("Categories"), h("small", {}, t("What counts as an expense, refund or investment"))), h("span", { class: "quiet", "aria-hidden": "true" }, "›")),
+      accounts().length > 0 && Object.keys(meta.categories).length > 0 && h("label", {}, h("span", {}, t("Category names")), h("select", {
+        id: "language", onchange: guard(async e => { const language = e.target.value; await serial(() => setMeta({ language })); render(); }),
+      }, core.LANGUAGES.map(([code, name]) => h("option", { value: code, selected: code === meta.language }, t(name))))),
+      uiLanguageSelect()),
+    h("div", { class: "card" }, h("h2", {}, t("Bring in data")), !meta.key && filePicker(t("Restore a backup"), openBackup), importer()),
+    meta.key && h("details", { class: "card" }, h("summary", {}, t("Change backup password")), h("p", { class: "quiet" }, t("Older backups still need the old password.")), passwordForm()),
     aboutLink(),
   ];
 }
 
 function remoteCard() {
-  if (meta.remote) return h("details", { class: "card" }, h("summary", {}, "Automatic sync"),
-    h("p", { class: "quiet" }, "On opening and after every change, this app syncs with the script in your Google account."),
-    h("button", { class: "wide", onclick: guard(async () => { clearTimeout(timer); await running?.catch(() => {}); await setMeta({ remote: null }); syncError = ""; render(); toast("Automatic sync is off on this device"); }) }, "Turn off on this device"));
-  const address = h("input", { type: "url", id: "sync-address", placeholder: "https://script.google.com/…/exec", autocomplete: "off", "aria-label": "Sync address" });
-  const secret = h("input", { type: "password", id: "sync-key", placeholder: "Access key", autocomplete: "off", "aria-label": "Access key" });
-  return h("details", { class: "card" }, h("summary", {}, "Automatic sync"),
-    h("p", { class: "quiet" }, "Paste the address of the script in your Google account and its access key. How to set it up is described in the project's sync folder."),
+  if (meta.remote) return h("details", { class: "card" }, h("summary", {}, t("Automatic sync")),
+    h("p", { class: "quiet" }, t("On opening and after every change, this app syncs with the script in your Google account.")),
+    h("button", { class: "wide", onclick: guard(async () => { clearTimeout(timer); await running?.catch(() => {}); await setMeta({ remote: null }); syncError = ""; render(); toast(t("Automatic sync is off on this device")); }) }, t("Turn off on this device")));
+  const address = h("input", { type: "url", id: "sync-address", placeholder: "https://script.google.com/…/exec", autocomplete: "off", "aria-label": t("Sync address") });
+  const secret = h("input", { type: "password", id: "sync-key", placeholder: t("Access key"), autocomplete: "off", "aria-label": t("Access key") });
+  return h("details", { class: "card" }, h("summary", {}, t("Automatic sync")),
+    h("p", { class: "quiet" }, t("Paste the address of the script in your Google account and its access key. How to set it up is described in the project's sync folder.")),
     h("form", { onsubmit: guard(async ev => {
       ev.preventDefault();
       const url = address.value.trim();
-      if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) return toast("That is not a script address. It starts with https://script.google.com/macros/s/ and ends in /exec.");
-      if (secret.value.trim().length < 20) return toast("Enter the access key from the script properties");
+      if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) return toast(t("That is not a script address. It starts with https://script.google.com/macros/s/ and ends in /exec."));
+      if (secret.value.trim().length < 20) return toast(t("Enter the access key from the script properties"));
       const button = ev.target.querySelector("button");
       button.disabled = true;
-      button.textContent = "Connecting…";
-      try { const n = await remoteSync(url, secret.value.trim()); toast(n ? `Connected. Changes from other devices: ${n}` : "Connected"); } finally { if (meta.remote) syncError &&= ""; render(); }
-    }) }, address, secret, h("button", { class: "wide" }, "Connect")));
+      button.textContent = t("Connecting…");
+      try { const n = await remoteSync(url, secret.value.trim()); toast(n ? tf("Connected. Changes from other devices: {0}", n) : t("Connected")); } finally { if (meta.remote) syncError &&= ""; render(); }
+    }) }, address, secret, h("button", { class: "wide" }, t("Connect"))));
 }
 
-const passwordCard = () => h("div", { class: "card" }, h("h2", {}, "Choose a backup password"),
-  h("p", { class: "quiet" }, "Backups are encrypted with it. Generate a long one in your password manager and keep it there: without it, nobody can open the backups."),
-  h("p", { class: "quiet" }, "Invent a new one. Never enter the password of your bank, Google or any other account here."), passwordForm());
+const passwordCard = () => h("div", { class: "card" }, h("h2", {}, t("Choose a backup password")),
+  h("p", { class: "quiet" }, t("Backups are encrypted with it. Generate a long one in your password manager and keep it there: without it, nobody can open the backups.")),
+  h("p", { class: "quiet" }, t("Invent a new one. Never enter the password of your bank, Google or any other account here.")), passwordForm());
 
 function passwordForm() {
   const one = h("input", { type: "password", autocomplete: "new-password", id: "password" }), two = h("input", { type: "password", autocomplete: "new-password", id: "password2" });
   return h("form", {
     onsubmit: guard(async ev => {
       ev.preventDefault();
-      if (one.value.length < 12) return toast("Use at least 12 characters");
-      if (one.value !== two.value) return toast("The two passwords are different");
+      if (one.value.length < 12) return toast(t("Use at least 12 characters"));
+      if (one.value !== two.value) return toast(t("The two passwords are different"));
       const key = await core.deriveKey(one.value);
       await setMeta({ key, tested: false, changes: Math.max(1, meta.changes) });
       render();
-      toast("Password set. Now save the file.");
+      toast(t("Password set. Now save the file."));
     }),
-  }, h("label", {}, h("span", {}, "Password"), one), h("label", {}, h("span", {}, "Repeat"), two), h("button", { class: "wide" }, "Set password"));
+  }, h("label", {}, h("span", {}, t("Password")), one), h("label", {}, h("span", {}, t("Repeat")), two), h("button", { class: "wide" }, t("Set password")));
 }
 
 const phone = () => matchMedia("(pointer: coarse)").matches && !!navigator.canShare?.({ files: [new File(["{}"], FILE, { type: "application/octet-stream" })] });
@@ -676,7 +697,7 @@ async function saveCopy() {
   const file = new File([await core.encryptBackup(data(), meta.key, now)], FILE, { type: "application/octet-stream" });
   if (share) {
     try { await navigator.share({ files: [file] }); }
-    catch (e) { if (e.name === "AbortError") return toast("Saving cancelled"); throw e; }
+    catch (e) { if (e.name === "AbortError") return toast(t("Saving cancelled")); throw e; }
   } else {
     const url = URL.createObjectURL(file);
     h("a", { href: url, download: FILE }).click();
@@ -684,7 +705,7 @@ async function saveCopy() {
   }
   await setMeta({ lastBackup: now.toISOString(), changes: Math.max(0, meta.changes - included) });
   render();
-  toast(share ? "File shared" : "Saved to your downloads");
+  toast(share ? t("File shared") : t("Saved to your downloads"));
 }
 
 /** Desktop browsers: stay connected to one file, for example in the Google Drive folder. */
@@ -695,18 +716,18 @@ async function link(create) {
   catch (e) { if (e.name === "AbortError") return; throw e; }
   await sync(file);
   render();
-  toast(`Connected to ${file.name}`);
+  toast(tf("Connected to {0}", file.name));
 }
 
 /** Merges the connected file into the app, then writes the result back if the file lacks anything. */
 const sync = (file = meta.file) => serial(async () => {
-  if (await file.requestPermission({ mode: "readwrite" }) !== "granted") throw new Error("The browser was not allowed to use the file.");
+  if (await file.requestPermission({ mode: "readwrite" }) !== "granted") throw new Error(t("The browser was not allowed to use the file."));
   const text = await (await file.getFile()).text(), mine = data();
   let all = mine, theirs = null;
   if (text) {
     const header = core.readHeader(text); // refuses to touch a file that is not ours
     if (header.salt !== meta.key.salt || header.iterations !== meta.key.iterations)
-      throw new Error("That file was saved with another password. Use “Check or merge a file” first.");
+      throw new Error(t("That file was saved with another password. Use “Check or merge a file” first."));
     theirs = await core.decryptBackup(header, meta.key);
     all = core.merge(mine, theirs);
   }
@@ -715,7 +736,7 @@ const sync = (file = meta.file) => serial(async () => {
     const next = await core.encryptBackup(all, meta.key, now), out = await file.createWritable();
     await out.write(next);
     await out.close();
-    if (await (await file.getFile()).text() !== next) throw new Error("The file was not saved correctly. Please try again.");
+    if (await (await file.getFile()).text() !== next) throw new Error(t("The file was not saved correctly. Please try again."));
   }
   const arrived = core.differences(all, mine);
   const change = { file, changes: 0, lastBackup: now.toISOString(), tested: meta.tested || !!theirs };
@@ -735,10 +756,10 @@ async function callScript(url, body) {
       credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(45_000),
     });
     reply = await response.text();
-  } catch { throw new Error("Google Drive could not be reached. Your entries are safe on this device and will be sent later."); }
+  } catch { throw new Error(t("Google Drive could not be reached. Your entries are safe on this device and will be sent later.")); }
   try { reply = JSON.parse(reply); } catch { reply = null; }
   if (reply?.error) throw new Error(`Google Drive: ${reply.error}`);
-  if (typeof reply?.hash !== "string") throw new Error("The sync address gave an unexpected answer. Check that the script is deployed with access for “Anyone”.");
+  if (typeof reply?.hash !== "string") throw new Error(t("The sync address gave an unexpected answer. Check that the script is deployed with access for “Anyone”."));
   return reply;
 }
 
@@ -752,13 +773,13 @@ async function exchange(url, key) {
     base = reply.hash;
     copies = reply.copies ?? 1;
     if (reply.text === undefined) { // the file was as expected, and now holds our text if we sent one
-      if (need && reply.hash !== await core.sha256(text)) throw new Error("Google Drive did not store the file correctly. It will be sent again.");
+      if (need && reply.hash !== await core.sha256(text)) throw new Error(t("Google Drive did not store the file correctly. It will be sent again."));
       await serial(() => setMeta({ remote, file: null, lastBackup: now, changes: need ? Math.max(0, meta.changes - included) : meta.changes }));
       need = meta.changes > 0;
     } else if (reply.text) { // another device saved in the meantime
       const header = core.readHeader(reply.text);
       if (header.salt !== meta.key.salt || header.iterations !== meta.key.iterations)
-        throw new Error(`${FILE} on Drive was saved with another password. Open it once with “Check or merge a file”.`);
+        throw new Error(tf("{0} on Drive was saved with another password. Open it once with “Check or merge a file”.", FILE));
       const theirs = await core.decryptBackup(header, meta.key);
       await serial(async () => {
         const mine = data(), all = core.merge(mine, theirs), news = core.differences(all, mine);
@@ -773,7 +794,7 @@ async function exchange(url, key) {
     }
     if (!need) return arrived;
   }
-  throw new Error("Another device keeps saving at the same moment. It will be tried again.");
+  throw new Error(t("Another device keeps saving at the same moment. It will be tried again."));
 }
 
 function remoteSync(url = meta.remote.url, key = meta.remote?.key) {
@@ -802,7 +823,7 @@ async function autoSync() {
   }
   if (view === "add" ? arrived && !form?.amount && !form?.original : !opened && !correcting && !trade && view !== "backup") render();
   else navigation();
-  if (arrived) toast(`Changes from other devices: ${arrived}`);
+  if (arrived) toast(tf("Changes from other devices: {0}", arrived));
 }
 
 async function openBackup(file) {
@@ -817,22 +838,22 @@ async function unlock(key) {
 }
 
 function openedView() {
-  const back = h("button", { class: "wide", onclick: () => { opened = null; render(); } }, "Close");
+  const back = h("button", { class: "wide", onclick: () => { opened = null; render(); } }, t("Close"));
   if (!opened.data) {
     const password = h("input", { type: "password", autocomplete: "current-password", id: "open-password" });
-    return [h("h1", {}, "Open backup"), h("div", { class: "card" }, h("p", { class: "quiet" }, opened.name), h("form", {
+    return [h("h1", {}, t("Open backup")), h("div", { class: "card" }, h("p", { class: "quiet" }, opened.name), h("form", {
       onsubmit: guard(async ev => {
         ev.preventDefault();
         await unlock(await core.deriveKey(password.value, opened.backup.salt, opened.backup.iterations));
         render();
       }),
-    }, h("label", {}, h("span", {}, "Password"), password), h("button", { class: "primary" }, "Open")), back)];
+    }, h("label", {}, h("span", {}, t("Password")), password), h("button", { class: "primary" }, t("Open"))), back)];
   }
   const { data: theirs, backup } = opened, mine = data();
   const missing = core.differences(mine, theirs), extra = core.differences(theirs, mine), same = !missing && !extra;
   const finish = async (d, text) => {
     // all devices sharing a file need the same password; a new device simply takes the file's
-    const adopt = !meta.key || (meta.key.salt !== backup.salt && confirm("This file was saved with another password. Use that password in this app from now on?"));
+    const adopt = !meta.key || (meta.key.salt !== backup.salt && confirm(t("This file was saved with another password. Use that password in this app from now on?")));
     await serial(() => setAll(d, { changes: core.differences(d, theirs), lastBackup: backup.created, key: adopt ? opened.key : meta.key, tested: adopt || meta.tested }));
     opened = null;
     show("accounts");
@@ -841,21 +862,21 @@ function openedView() {
   };
   if (meta.key?.salt === backup.salt && !meta.tested) guard(setMeta)({ tested: true });
   const total = [...core.balances(theirs.entries).values()].reduce((a, b) => a + b, 0);
-  return [h("h1", {}, "Backup is readable"), h("div", { class: "card" },
-    h("p", {}, `Made ${new Date(backup.created).toLocaleString()}`),
-    h("p", {}, `${theirs.entries.length.toLocaleString()} entries, total balance ${money(total, theirs.currency)}`),
-    h("p", { class: same ? "good" : "" }, same ? "Identical to the data in this app." : entries.length ? `Changes only in this file: ${extra}. Only in this app: ${missing}.` : "This app is still empty."),
+  return [h("h1", {}, t("Backup is readable")), h("div", { class: "card" },
+    h("p", {}, tf("Made {0}", new Date(backup.created).toLocaleString())),
+    h("p", {}, tf("{0} entries, total balance {1}", theirs.entries.length.toLocaleString(), money(total, theirs.currency))),
+    h("p", { class: same ? "good" : "" }, same ? t("Identical to the data in this app.") : entries.length ? tf("Changes only in this file: {0}. Only in this app: {1}.", extra, missing) : t("This app is still empty.")),
     // the same entries, but a new password: without taking it over, this device could not sync any more
-    same && meta.key?.salt !== backup.salt && h("button", { class: "primary", onclick: guard(() => finish(mine, "This device now uses the file's password")) }, "Use this file's password"),
+    same && meta.key?.salt !== backup.salt && h("button", { class: "primary", onclick: guard(() => finish(mine, t("This device now uses the file's password"))) }, t("Use this file's password")),
     !same && h("button", {
-      class: "primary", onclick: guard(() => finish(entries.length ? core.merge(mine, theirs) : theirs, entries.length ? "Merged" : "Backup restored")),
-    }, entries.length ? "Merge into this app" : "Restore this backup"),
+      class: "primary", onclick: guard(() => finish(entries.length ? core.merge(mine, theirs) : theirs, entries.length ? t("Merged") : t("Backup restored"))),
+    }, entries.length ? t("Merge into this app") : t("Restore this backup")),
     !same && entries.length > 0 && h("button", {
       class: "wide link bad", onclick: guard(async () => {
-        if (confirm(`Go back to this file? Its ${theirs.entries.length} entries replace the ${entries.length} in this app, and later changes are lost on your other devices too.`))
-          await finish(core.replacement(mine, theirs), "Replaced");
+        if (confirm(tf("Go back to this file? Its {0} entries replace the {1} in this app, and later changes are lost on your other devices too.", theirs.entries.length, entries.length)))
+          await finish(core.replacement(mine, theirs), t("Replaced"));
       }),
-    }, "Replace everything with this file"), back)];
+    }, t("Replace everything with this file")), back)];
 }
 
 // ---- categories ----
@@ -872,47 +893,47 @@ const setCategory = (key, change) => serial(async () => {
 function categoriesView() {
   const keys = [...new Set([...entries.map(e => e.category), ...Object.keys(meta.categories).map(k => k.split("\n")[0])])].filter(Boolean)
     .sort((a, b) => names().category(a).localeCompare(names().category(b)));
-  return [h("h1", {}, "Categories"),
-    h("div", { class: "card" }, h("p", { class: "quiet" }, "The group decides what entries count as, including past ones. Refunds reduce expenses. Investments are shown separately. Corrections change only the balance."),
-      h("p", { class: "quiet" }, "If it is not set, money spent is an expense and money received is income. To add a category, choose “New…” while entering something.")),
+  return [h("h1", {}, t("Categories")),
+    h("div", { class: "card" }, h("p", { class: "quiet" }, t("The group decides what entries count as, including past ones. Refunds reduce expenses. Investments are shown separately. Corrections change only the balance.")),
+      h("p", { class: "quiet" }, t("If it is not set, money spent is an expense and money received is income. To add a category, choose “New…” while entering something."))),
     h("div", { class: "card" }, keys.map(k => {
       const hidden = !!meta.categories[k]?.hidden, name = names().category(k), group = core.groupOf(k, meta.categories);
       return h("div", { class: "category" + (hidden ? " hidden-one" : "") }, h("span", {}, name),
-        h("select", { "aria-label": `Group of ${name}`, onchange: guard(async e => { await setCategory(k, { group: e.target.value }); render(); }) },
-          Object.entries(GROUP_NAMES).map(([g, text]) => h("option", { value: g, selected: g === group }, text))),
-        h("button", { "aria-label": `${hidden ? "Show" : "Hide"} ${name}`, onclick: guard(async () => { await setCategory(k, { hidden: !hidden }); render(); }) }, hidden ? "Show" : "Hide"));
+        h("select", { "aria-label": tf("Group of {0}", name), onchange: guard(async e => { await setCategory(k, { group: e.target.value }); render(); }) },
+          Object.entries(GROUP_NAMES).map(([g, text]) => h("option", { value: g, selected: g === group }, t(text)))),
+        h("button", { "aria-label": hidden ? tf("Show {0}", name) : tf("Hide {0}", name), onclick: guard(async () => { await setCategory(k, { hidden: !hidden }); render(); }) }, hidden ? t("Show") : t("Hide")));
     })),
-    h("p", { class: "quiet" }, "Hidden categories are no longer offered for new entries. Their past entries stay."),
-    h("button", { class: "wide", onclick: () => show("backup") }, "Back")];
+    h("p", { class: "quiet" }, t("Hidden categories are no longer offered for new entries. Their past entries stay.")),
+    h("button", { class: "wide", onclick: () => show("backup") }, t("Back"))];
 }
 
 // ---- about ----
 
-const aboutLink = () => h("button", { class: "wide link", onclick: () => show("about") }, "About and privacy");
+const aboutLink = () => h("button", { class: "wide link", onclick: () => show("about") }, t("About and privacy"));
 
 function aboutView() {
   const version = h("p", { class: "quiet" });
   // the name of the offline copy in use, such as money-5
-  globalThis.caches?.keys().then(keys => { const own = keys.filter(k => k.startsWith("money-")); if (own.length) version.textContent = `Version: ${own.join(", update waiting: ")}`; }).catch(() => {});
+  globalThis.caches?.keys().then(keys => { const own = keys.filter(k => k.startsWith("money-")); if (own.length) version.textContent = tf("Version: {0}", own.join(t(", update waiting: "))); }).catch(() => {});
   const section = (title, ...texts) => h("div", { class: "card" }, h("h2", {}, title), texts.map(x => (typeof x === "string" ? h("p", {}, x) : x)));
-  return [h("h1", {}, "About"),
-    section("What this is", "A personal expense tracker. You enter your own expenses, income and transfers by hand, and it shows balances and monthly totals.",
-      "It is a private, open-source hobby project. It is not a bank, a payment service or a shop, and not affiliated with one. It cannot move money."),
-    section("Where your data goes", "Entries are stored in this browser, on this device. There is no account, no advertising and no tracking.",
-      "If you save a file, it is encrypted on this device first and goes to the place you choose.",
-      "If you turn on automatic sync, the same encrypted file goes to your own Google Drive, through a small script that you install in your own Google account. The app works fully without it."),
-    section("Passwords", "The backup password is one you invent. It only encrypts your file, is never sent anywhere, and cannot be recovered.",
-      "The access key belongs to your own sync script. The app never needs your bank details or the password of any other account, so do not enter them."),
-    section("Keep in mind", "Entries in the app are protected by your device's lock, not by the backup password. Removing the app or clearing browser data can delete them, so save the file or use sync."),
-    section("Source code", h("p", {}, h("a", { href: "https://github.com/holkwen/moneyapp", target: "_blank", rel: "noopener noreferrer" }, "github.com/holkwen/moneyapp")), "MIT license, without any warranty or guaranteed support.", guideLink(), version),
-    h("button", { class: "wide", onclick: () => show(accounts().length ? "backup" : "add") }, "Back")];
+  return [h("h1", {}, t("About")),
+    section(t("What this is"), t("A personal expense tracker. You enter your own expenses, income and transfers by hand, and it shows balances and monthly totals."),
+      t("It is a private, open-source hobby project. It is not a bank, a payment service or a shop, and not affiliated with one. It cannot move money.")),
+    section(t("Where your data goes"), t("Entries are stored in this browser, on this device. There is no account, no advertising and no tracking."),
+      t("If you save a file, it is encrypted on this device first and goes to the place you choose."),
+      t("If you turn on automatic sync, the same encrypted file goes to your own Google Drive, through a small script that you install in your own Google account. The app works fully without it.")),
+    section(t("Passwords"), t("The backup password is one you invent. It only encrypts your file, is never sent anywhere, and cannot be recovered."),
+      t("The access key belongs to your own sync script. The app never needs your bank details or the password of any other account, so do not enter them.")),
+    section(t("Keep in mind"), t("Entries in the app are protected by your device's lock, not by the backup password. Removing the app or clearing browser data can delete them, so save the file or use sync.")),
+    section(t("Source code"), h("p", {}, h("a", { href: "https://github.com/holkwen/moneyapp", target: "_blank", rel: "noopener noreferrer" }, "github.com/holkwen/moneyapp")), t("MIT license, without any warranty or guaranteed support."), guideLink(), version),
+    h("button", { class: "wide", onclick: () => show(accounts().length ? "backup" : "add") }, t("Back"))];
 }
 
 // ---- updates ----
 
 let updateReady = false;
 const updateCard = () => updateReady && h("div", { class: "card warn" }, h("button", { class: "row", onclick: () => location.reload() },
-  h("span", {}, "A new version of the app is ready"), "Update ›"));
+  h("span", {}, t("A new version of the app is ready")), t("Update ›")));
 
 async function watchForUpdates() {
   const workers = navigator.serviceWorker;
@@ -949,7 +970,7 @@ function render() {
 function navigation() {
   $("nav").replaceChildren(...Object.entries(VIEWS).filter(([, [label]]) => label).map(([name, [label]]) => h("button", {
     "aria-current": view === name ? "page" : "false", onclick: () => show(name),
-  }, label, name === "backup" && meta.changes > 0 && h("span", { class: "badge" }, meta.changes > 99 ? "99+" : String(meta.changes)))));
+  }, t(label), name === "backup" && meta.changes > 0 && h("span", { class: "badge" }, meta.changes > 99 ? "99+" : String(meta.changes)))));
 }
 
 window.addEventListener("online", () => { if (meta.remote) autoSync(); });
@@ -968,10 +989,12 @@ try {
   const saved = await store.open();
   entries = saved.entries;
   meta = { ...meta, ...saved.meta };
+  await i18n.load(meta.uiLanguage);
   render();
   guard(autoSync)();
   navigator.storage?.persist?.(); // asks the browser not to clear the data on its own
   watchForUpdates().catch(console.error);
 } catch (e) {
-  $("view").replaceChildren(h("h1", {}, "Could not open the app's data"), h("p", {}, e.message));
+  await i18n.load();
+  $("view").replaceChildren(h("h1", {}, t("Could not open the app's data")), h("p", {}, e.message));
 }

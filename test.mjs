@@ -5,7 +5,7 @@ import * as core from "./core.js";
 import * as invest from "./invest.js";
 
 for (const [text, cents] of [["12,50", 1250], ["12.5", 1250], ["1.234,56", 123456], ["1,234.56", 123456], ["1.234", 123400],
-  ["0,07", 7], ["19.99", 1999], ["1 500", 150000], ["", null], ["12,345,6", null], ["1.2.3", null], ["-5", null], ["abc", null]])
+  ["0,07", 7], ["19.99", 1999], ["1 500", 150000], ["$1,234.50", 123450], ["£7", 700], ["12,50 €", 1250], ["", null], ["12,345,6", null], ["1.2.3", null], ["-5", null], ["abc", null]])
   assert.equal(core.parseAmount(text), cents, `amount ${text}`);
 
 const entry = (n, cents, category, from, to) => ({ id: "e" + n, n, date: "2026-12-01", time: "", cents, category, subcategory: "", from, to, note: 'quote " and ü €', modified: "" });
