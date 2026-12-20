@@ -48,8 +48,9 @@ const data = () => core.bundle(meta.currency, entries, meta.deleted, meta.catego
 /** The names shown for categories, worked out again only when something changed. */
 let shown = {};
 function names() {
-  if (shown.entries !== entries || shown.categories !== meta.categories || shown.language !== meta.language)
-    shown = { entries, categories: meta.categories, language: meta.language, ...core.labels(entries, meta.categories, meta.language) };
+  const app = i18n.code();
+  if (shown.entries !== entries || shown.categories !== meta.categories || shown.language !== meta.language || shown.app !== app)
+    shown = { entries, categories: meta.categories, language: meta.language, app, ...core.labels(entries, meta.categories, meta.language, app) };
   return shown;
 }
 

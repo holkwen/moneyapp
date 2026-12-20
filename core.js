@@ -25,20 +25,47 @@ export function kindOf(e, categories = {}) {
 // { group, names, hidden, modified }: names[""] is a new name, names.en and names.de are translations.
 
 export const GROUPS = ["expense", "income", "transfer", "investment", "refund", "correction"];
-export const LANGUAGES = [["", "As entered"], ["en", "English"], ["de", "Deutsch"]];
+export const LANGUAGES = [["", "As entered"], ["en", "English"], ["de", "Deutsch"], ["fr", "Français"], ["es", "Español"], ["it", "Italiano"], ["pt", "Português"],
+  ["nl", "Nederlands"], ["pl", "Polski"], ["uk", "Українська"], ["cs", "Čeština"], ["sv", "Svenska"], ["da", "Dansk"], ["no", "Norsk"], ["fi", "Suomi"],
+  ["ro", "Română"], ["hu", "Magyar"], ["el", "Ελληνικά"], ["tr", "Türkçe"]];
 const FITTING = { expense: ["expense", "investment", "correction"], income: ["income", "refund", "investment", "correction"], transfer: ["transfer"] };
 
 export const groupOf = (category, categories = {}) =>
   categories[category]?.group ?? "";
 
+// The first set of categories in every language of the app: English name|group|then one name per language after English in LANGUAGES.
+// The same table is in MoneyAppDesktop\NewFile.cs; tests/phone/new-file.mjs there checks that both agree.
+// STARTER TABLE BEGIN
+const STARTER_TABLE = `
+Groceries|expense|Lebensmittel|Courses|Alimentación|Spesa|Supermercado|Boodschappen|Zakupy spożywcze|Продукти|Potraviny|Matvaror|Dagligvarer|Dagligvarer|Ruokaostokset|Alimente|Élelmiszer|Τρόφιμα|Market
+Eating out|expense|Essen gehen|Restaurants|Restaurantes|Ristoranti|Restaurantes|Uit eten|Jedzenie na mieście|Кафе й ресторани|Stravování|Restaurang|Restaurant|Spise ute|Ravintolat|Restaurante|Étterem|Φαγητό έξω|Dışarıda yemek
+Housing|expense|Wohnen|Logement|Vivienda|Casa|Habitação|Wonen|Mieszkanie|Житло|Bydlení|Boende|Bolig|Bolig|Asuminen|Locuință|Lakhatás|Στέγαση|Konut
+Utilities|expense|Nebenkosten|Charges|Suministros|Utenze|Contas da casa|Vaste lasten|Media|Комунальні послуги|Energie|Driftkostnader|Forsyning|Strøm og avgifter|Sähkö ja vesi|Utilități|Rezsi|Λογαριασμοί|Faturalar
+Transport|expense|Verkehr|Transport|Transporte|Trasporti|Transportes|Vervoer|Transport|Транспорт|Doprava|Transport|Transport|Transport|Liikenne|Transport|Közlekedés|Μετακινήσεις|Ulaşım
+Health|expense|Gesundheit|Santé|Salud|Salute|Saúde|Gezondheid|Zdrowie|Здоров'я|Zdraví|Hälsa|Sundhed|Helse|Terveys|Sănătate|Egészség|Υγεία|Sağlık
+Clothing|expense|Kleidung|Vêtements|Ropa|Abbigliamento|Vestuário|Kleding|Odzież|Одяг|Oblečení|Kläder|Tøj|Klær|Vaatteet|Îmbrăcăminte|Ruházat|Ένδυση|Giyim
+Children|expense|Kinder|Enfants|Hijos|Figli|Filhos|Kinderen|Dzieci|Діти|Děti|Barn|Børn|Barn|Lapset|Copii|Gyerekek|Παιδιά|Çocuklar
+Leisure|expense|Freizeit|Loisirs|Ocio|Tempo libero|Lazer|Vrije tijd|Rozrywka|Дозвілля|Volný čas|Fritid|Fritid|Fritid|Vapaa-aika|Timp liber|Szabadidő|Ψυχαγωγία|Eğlence
+Travel|expense|Reisen|Voyages|Viajes|Viaggi|Viagens|Reizen|Podróże|Подорожі|Cestování|Resor|Rejser|Reiser|Matkat|Călătorii|Utazás|Ταξίδια|Seyahat
+Subscriptions|expense|Abos|Abonnements|Suscripciones|Abbonamenti|Assinaturas|Abonnementen|Subskrypcje|Підписки|Předplatné|Prenumerationer|Abonnementer|Abonnementer|Tilaukset|Abonamente|Előfizetések|Συνδρομές|Abonelikler
+Gifts|expense|Geschenke|Cadeaux|Regalos|Regali|Presentes|Cadeaus|Prezenty|Подарунки|Dárky|Presenter|Gaver|Gaver|Lahjat|Cadouri|Ajándékok|Δώρα|Hediyeler
+Other|expense|Sonstiges|Autres|Otros|Altro|Outros|Overig|Inne|Інше|Ostatní|Övrigt|Andet|Annet|Muut|Altele|Egyéb|Άλλα|Diğer
+Salary|income|Gehalt|Salaire|Nómina|Stipendio|Salário|Salaris|Wynagrodzenie|Зарплата|Mzda|Lön|Løn|Lønn|Palkka|Salariu|Fizetés|Μισθός|Maaş
+Interest|income|Zinsen|Intérêts|Intereses|Interessi|Juros|Rente|Odsetki|Відсотки|Úroky|Ränta|Renter|Renter|Korot|Dobânzi|Kamat|Τόκοι|Faiz
+Other income|income|Sonstige Einnahmen|Autres revenus|Otros ingresos|Altre entrate|Outros rendimentos|Overige inkomsten|Inne przychody|Інші доходи|Ostatní příjmy|Övriga inkomster|Anden indkomst|Andre inntekter|Muut tulot|Alte venituri|Egyéb bevétel|Άλλα έσοδα|Diğer gelirler
+Refunds|refund|Erstattungen|Remboursements|Reembolsos|Rimborsi|Reembolsos|Terugbetalingen|Zwroty|Повернення|Vratky|Återbetalningar|Refusioner|Refusjoner|Palautukset|Rambursări|Visszatérítések|Επιστροφές|İadeler
+Investments|investment|Geldanlage|Investissements|Inversiones|Investimenti|Investimentos|Beleggingen|Inwestycje|Інвестиції|Investice|Investeringar|Investeringer|Investeringer|Sijoitukset|Investiții|Befektetések|Επενδύσεις|Yatırımlar
+Transfer|transfer|Umbuchung|Virement|Transferencia|Trasferimento|Transferência|Overboeking|Przelew|Переказ|Převod|Överföring|Overførsel|Overføring|Siirto|Transfer|Átvezetés|Μεταφορά|Transfer
+`;
+// STARTER TABLE END
+const STARTER_ROWS = STARTER_TABLE.trim().split("\n").map(line => line.split("|"));
+
+/** The starter categories' names by English name, then language code. */
+export const STARTER_NAMES = Object.fromEntries(STARTER_ROWS.map(([en, , ...names]) =>
+  [en, Object.fromEntries([["en", en], ...LANGUAGES.slice(2).map(([code], i) => [code, names[i]])])]));
+
 /** A first set of categories for someone who starts without data. Without a time, so that any change made by the user wins when devices are merged. */
-export const STARTER = Object.fromEntries([
-  ["Groceries", "expense", "Lebensmittel"], ["Eating out", "expense", "Essen gehen"], ["Housing", "expense", "Wohnen"], ["Utilities", "expense", "Nebenkosten"],
-  ["Transport", "expense", "Verkehr"], ["Health", "expense", "Gesundheit"], ["Clothing", "expense", "Kleidung"], ["Children", "expense", "Kinder"],
-  ["Leisure", "expense", "Freizeit"], ["Travel", "expense", "Reisen"], ["Subscriptions", "expense", "Abos"], ["Gifts", "expense", "Geschenke"], ["Other", "expense", "Sonstiges"],
-  ["Salary", "income", "Gehalt"], ["Interest", "income", "Zinsen"], ["Other income", "income", "Sonstige Einnahmen"],
-  ["Refunds", "refund", "Erstattungen"], ["Investments", "investment", "Geldanlage"], ["Transfer", "transfer", "Umbuchung"],
-].map(([name, group, de]) => [name, { group, names: { de }, hidden: false, modified: "" }]));
+export const STARTER = Object.fromEntries(STARTER_ROWS.map(([name, group, de]) => [name, { group, names: { de }, hidden: false, modified: "" }]));
 
 // Amounts are kept in hundredths, so currencies with three decimals are not offered.
 export const CURRENCIES = ["AUD", "BRL", "CAD", "CHF", "CNY", "CZK", "DKK", "EUR", "GBP", "HKD", "HUF", "ILS", "INR", "JPY", "MXN", "NOK", "NZD", "PLN", "RON", "SEK", "SGD", "TRY", "UAH", "USD", "ZAR"];
@@ -60,8 +87,11 @@ export function choices(used, categories, type, category) {
   return [...new Set(names)].filter(n => n && !categories[inner ? prefix + n : n]?.hidden);
 }
 
-/** The names to show in a language. Two different categories never get the same name. */
-export function labels(entries, categories, language = "") {
+/**
+ * The names to show in a language. Two different categories never get the same name. The starter categories are shown in
+ * `app`, the app's language, unless a language was chosen or the user renamed them.
+ */
+export function labels(entries, categories, language = "", app = "en") {
   const all = new Map([["", new Set()]]); // category -> its subcategories; "" holds the categories
   const note = (category, subcategory) => {
     if (category) all.get("").add(category);
@@ -73,7 +103,10 @@ export function labels(entries, categories, language = "") {
   const shown = new Map();
   for (const [parent, keys] of all) {
     const names = new Map(), taken = new Set();
-    const wanted = k => { const n = categories[parent ? `${parent}\n${k}` : k]?.names ?? {}; return n[language] || n[""] || k; };
+    const wanted = k => {
+      const n = categories[parent ? `${parent}\n${k}` : k]?.names ?? {};
+      return n[language] || n[""] || (!parent && Object.hasOwn(STARTER_NAMES, k) && STARTER_NAMES[k][language || app]) || k;
+    };
     for (const k of [...keys].sort((a, b) => (wanted(b) === b) - (wanted(a) === a) || (a < b ? -1 : 1))) {
       const name = taken.has(wanted(k)) ? `${wanted(k)} (${k})` : wanted(k);
       taken.add(name);

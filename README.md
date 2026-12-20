@@ -63,7 +63,7 @@ Setup is described in [`sync/README.md`](sync/README.md).
 - Import of AndroMoney CSV exports
 - A first set of common categories, and groups that decide what counts as an expense, refund or investment
 
-There is one currency per file. The interface supports 18 European languages (automatically matching your browser, switchable anytime under **Backup > Language**).
+There is one currency per file. The interface supports 18 European languages (automatically matching your browser, switchable anytime under **Backup > Language**). The common categories are shown in the app's language, too.
 
 ## For developers
 
