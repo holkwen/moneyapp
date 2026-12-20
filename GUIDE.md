@@ -67,7 +67,8 @@ file once with **Check or merge a file**.
 
 **How do I get updates?** The app loads them by itself and shows "A new version of the app is ready". Your entries stay.
 
-**Can I import data?** Only from a Money file or an AndroMoney CSV export. The app does not connect to banks.
+**Can I import data?** Only from a Money file or an AndroMoney CSV export. After an AndroMoney import, choose under **Backup > Categories**
+which categories are refunds and investments, because the export does not say so. The app does not connect to banks.
 
 **Can others see my entries?** Not through this project: it has no server. Anyone who can unlock your device can open the app, though. The [README](README.md) has the details.
 

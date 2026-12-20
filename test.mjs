@@ -1,4 +1,4 @@
-// node test.mjs [AndroMoney.csv [backup-to-write.json password]]
+// node test.mjs [AndroMoney.csv [backup-to-write.json password [groups as JSON, such as {"Wages":"income"}]]]
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import * as core from "./core.js";
@@ -10,18 +10,21 @@ for (const [text, cents] of [["12,50", 1250], ["12.5", 1250], ["1.234,56", 12345
 
 const entry = (n, cents, category, from, to) => ({ id: "e" + n, n, date: "2026-12-01", time: "", cents, category, subcategory: "", from, to, note: 'quote " and ü €', modified: "" });
 const sample = { schema: 1, currency: "EUR", deleted: {}, entries: [
-  { ...entry(1, 10000, "", "", "Cash"), date: "", opening: true }, entry(2, 3000, "Питание", "Cash", ""), entry(3, 500, core.REFUND, "", "Cash"),
-  entry(4, 1000, core.INVESTMENT, "Cash", ""), entry(5, 200, core.INVESTMENT, "", "Cash"), entry(6, 2500, "Перевод", "Cash", "Bank")] };
-assert.deepEqual(core.totals(sample.entries, "2026-12"), { income: 200, expense: 2500, investment: 1000 });
+  { ...entry(1, 10000, "", "", "Cash"), date: "", opening: true }, entry(2, 3000, "Meals", "Cash", ""), entry(3, 500, "Refunds", "", "Cash"),
+  entry(4, 1000, "Investments", "Cash", ""), entry(5, 200, "Investments", "", "Cash"), entry(6, 2500, "Move", "Cash", "Bank")] };
+// only the group decides, never the name
+const groups = { Refunds: { group: "refund", names: {}, modified: "" }, Investments: { group: "investment", names: {}, modified: "" } };
+assert.deepEqual(core.totals(sample.entries, "2026-12"), { income: 700, expense: 4000, investment: 0 });
+assert.deepEqual(core.totals(sample.entries, "2026-12", groups), { income: 200, expense: 2500, investment: 1000 });
 assert.deepEqual([...core.balances(sample.entries)], [["Cash", 4200], ["Bank", 2500]]);
 
-assert.deepEqual(core.spending(sample.entries, "2026-12"), [{ name: "Питание", cents: 3000, count: 1 }, { name: core.REFUND, cents: -500, count: 1 }]);
+assert.deepEqual(core.spending(sample.entries, "2026-12", undefined, groups), [{ name: "Meals", cents: 3000, count: 1 }, { name: "Refunds", cents: -500, count: 1 }]);
 { // income by category adds up to the income
-  const income = core.spending(sample.entries, "2026", undefined, {}, true);
-  assert.equal(income.reduce((s, g) => s + g.cents, 0), core.totals(sample.entries, "2026").income);
-  assert.ok(income.every(g => g.name !== core.REFUND && g.cents > 0), "refunds are not income");
+  const income = core.spending(sample.entries, "2026", undefined, groups, true);
+  assert.equal(income.reduce((s, g) => s + g.cents, 0), core.totals(sample.entries, "2026", groups).income);
+  assert.ok(income.every(g => g.name !== "Refunds" && g.cents > 0), "refunds are not income");
 }
-assert.equal(core.spending(sample.entries, "2026").reduce((s, g) => s + g.cents, 0), core.totals(sample.entries, "2026").expense);
+assert.equal(core.spending(sample.entries, "2026", undefined, groups).reduce((s, g) => s + g.cents, 0), core.totals(sample.entries, "2026", groups).expense);
 assert.deepEqual([core.shift("2026-12", 1), core.shift("2026-01", -1), core.shift("2026-03", -14), core.shift("2026", -1)], ["2027-01", "2025-12", "2025-01", "2025"]);
 
 // correcting a balance changes the opening balance only
@@ -36,16 +39,16 @@ for (const [account, target] of [["Cash", 5000], ["Cash", -100], ["Bank", 0], ["
 
 // groups decide what counts, names are only shown
 const cat = (group, names = {}, more = {}) => ({ group, names, hidden: false, modified: "2026-12-19T10:00:01.000Z", ...more });
-const categories = { "Питание": cat("expense", { en: "Food", de: "Essen" }), "Питание\nХлеб": cat("", { en: "Bread" }), [core.INVESTMENT]: cat("expense"), "Wages": cat("income"), "Old": cat("expense", {}, { hidden: true }), "Еда": cat("", { en: "Food" }) };
-assert.deepEqual(core.totals(sample.entries, "", categories), { income: 0, expense: 3300, investment: 0 }, "the group wins over the name");
-assert.equal(core.kindOf(entry(9, 1, "Питание", "", "Cash"), categories), "refund");
+const categories = { "Meals": cat("expense", { en: "Food", de: "Essen" }), "Meals\nBäcker": cat("", { en: "Bread" }), "Investments": cat("expense"), "Wages": cat("income"), "Old": cat("expense", {}, { hidden: true }), "Eats": cat("", { en: "Food" }) };
+assert.deepEqual(core.totals(sample.entries, "", categories), { income: 500, expense: 3800, investment: 0 }, "the group wins over the name");
+assert.equal(core.kindOf(entry(9, 1, "Meals", "", "Cash"), categories), "refund");
 for (const [from, to] of [["Cash", ""], ["", "Cash"]]) assert.deepEqual(core.totals([entry(9, 1, "Fix", from, to)], "", { Fix: cat("correction") }), { income: 0, expense: 0, investment: 0 });
-assert.equal(core.kindOf(entry(9, 1, "Питание", "", "Cash")), "income", "without a group the direction decides");
+assert.equal(core.kindOf(entry(9, 1, "Meals", "", "Cash")), "income", "without a group the direction decides");
 const en = core.labels(sample.entries, categories, "en"), plain = core.labels(sample.entries, categories);
-assert.deepEqual([en.category("Еда"), en.category("Питание"), en.subcategory("Питание", "Хлеб"), en.category("Перевод"), plain.category("Питание")], ["Food", "Food (Питание)", "Bread", "Перевод", "Питание"]);
-assert.deepEqual([en.categoryKey("Food (Питание)"), en.categoryKey("Food"), en.subcategoryKey("Питание", "Bread"), en.categoryKey("New")], ["Питание", "Еда", "Хлеб", "New"]);
-assert.deepEqual(core.choices([], categories, "expense").sort(), [core.INVESTMENT, "Питание"].sort(), "no hidden ones");
-assert.deepEqual([core.choices([], categories, "income"), core.choices([], categories, "expense", "Питание")], [["Wages"], ["Хлеб"]]);
+assert.deepEqual([en.category("Eats"), en.category("Meals"), en.subcategory("Meals", "Bäcker"), en.category("Move"), plain.category("Meals")], ["Food", "Food (Meals)", "Bread", "Move", "Meals"]);
+assert.deepEqual([en.categoryKey("Food (Meals)"), en.categoryKey("Food"), en.subcategoryKey("Meals", "Bread"), en.categoryKey("New")], ["Meals", "Eats", "Bäcker", "New"]);
+assert.deepEqual(core.choices([], categories, "expense").sort(), ["Investments", "Meals"].sort(), "no hidden ones");
+assert.deepEqual([core.choices([], categories, "income"), core.choices([], categories, "expense", "Meals")], [["Wages"], ["Bäcker"]]);
 const named = { ...sample, schema: 2, categories }, renamed = { ...named, categories: { ...categories, "Wages": cat("income", { "": "Pay" }, { modified: "2026-12-19T10:00:02.000Z" }) } };
 core.checkData(named);
 assert.throws(() => core.checkData({ ...named, categories: { x: cat("nonsense") } }), /not valid/);
@@ -110,7 +113,7 @@ assert.throws(() => core.checkData({ ...sample, entries: [...sample.entries, sam
 const at = s => `2026-12-19T10:00:0${s}.000Z`, sort = d => ({ ...d, entries: [...d.entries].sort((x, y) => x.n - y.n) });
 const change = (d, n, props) => ({ ...d, entries: d.entries.map(e => e.n === n ? { ...e, ...props } : e) });
 const drop = (d, n, time) => ({ ...d, entries: d.entries.filter(e => e.n !== n), deleted: { ...d.deleted, ["e" + n]: time } });
-const add = (d, n, time) => ({ ...d, entries: [...d.entries, { ...entry(n, 100, "Питание", "Cash", ""), modified: time }] });
+const add = (d, n, time) => ({ ...d, entries: [...d.entries, { ...entry(n, 100, "Meals", "Cash", ""), modified: time }] });
 const phone = drop(add(change(sample, 2, { cents: 1, modified: at(1) }), 7, at(1)), 5, at(3));
 const desktop = change(add(change(sample, 2, { cents: 2, modified: at(2) }), 8, at(1)), 5, { cents: 9, modified: at(2) });
 const merged = sort(core.merge(phone, desktop));
@@ -144,13 +147,13 @@ assert.ok(core.stamp("2999-01-01T00:00:00.000Z") > "2999-01-01T00:00:00.000Z");
   assert.ok(core.merge(first, starter).categories.Other.hidden && core.merge(starter, first).categories.Other.hidden);
 }
 
-const [csv, out, password] = process.argv.slice(2);
+const [csv, out, password, groupsOf = "{}"] = process.argv.slice(2);
 if (csv) {
-  const { entries, currency, skipped } = core.fromAndroMoney(readFileSync(csv, "utf8"));
-  core.checkData({ schema: 1, currency, entries, deleted: {} });
+  const { entries, currency, skipped } = core.fromAndroMoney(readFileSync(csv, "utf8")), chosen = Object.fromEntries(Object.entries(JSON.parse(groupsOf)).map(([k, group]) => [k, { group, names: {}, hidden: false, modified: "" }]));
+  core.checkData(core.bundle(currency, entries, {}, chosen));
   const b = core.balances(entries);
   console.log(`${entries.length} entries, ${skipped} skipped, total ${[...b.values()].reduce((a, x) => a + x, 0) / 100} ${currency}`);
-  console.log(Object.fromEntries([...b].map(([k, v]) => [k, v / 100])), "2026:", core.totals(entries, "2026"));
-  if (out) writeFileSync(out, await core.encryptBackup({ schema: 1, currency, entries, deleted: {} }, await core.deriveKey(password)));
+  console.log(Object.fromEntries([...b].map(([k, v]) => [k, v / 100])), "2026:", core.totals(entries, "2026", chosen));
+  if (out) writeFileSync(out, await core.encryptBackup(core.bundle(currency, entries, {}, chosen), await core.deriveKey(password)));
 }
 console.log("all tests passed");

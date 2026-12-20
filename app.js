@@ -586,7 +586,7 @@ async function importCsv(file) {
   await serial(() => setAll(core.replacement(data(), { schema: 1, currency, entries: imported, deleted: {} }), { changes: imported.length }));
   changed();
   show("accounts");
-  toast(`Imported ${imported.length} entries` + (skipped ? `, skipped ${skipped} unreadable rows` : ""));
+  toast(`Imported ${imported.length} entries${skipped ? `, skipped ${skipped} unreadable rows` : ""}. Check what counts as a refund or investment.`, "Categories", () => show("categories"));
 }
 
 function backupView() {

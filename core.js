@@ -2,8 +2,6 @@
 // An entry: { id, n, date: "YYYY-MM-DD", time: "HH:MM" | "", cents, category, subcategory, from, to, note, modified }
 // Money leaves `from` and arrives in `to`. Both set = transfer. Opening balances also have opening: true.
 
-// Groups of categories that have none in the file yet. Such names come from imported AndroMoney data.
-export const REFUND = "Возврат", INVESTMENT = "Инвестиции";
 export const ITERATIONS = 600_000;
 const FORMAT = "moneyapp-backup";
 
@@ -31,7 +29,7 @@ export const LANGUAGES = [["", "As entered"], ["en", "English"], ["de", "Deutsch
 const FITTING = { expense: ["expense", "investment", "correction"], income: ["income", "refund", "investment", "correction"], transfer: ["transfer"] };
 
 export const groupOf = (category, categories = {}) =>
-  categories[category]?.group || (category === REFUND ? "refund" : category === INVESTMENT ? "investment" : "");
+  categories[category]?.group ?? "";
 
 /** A first set of categories for someone who starts without data. Without a time, so that any change made by the user wins when devices are merged. */
 export const STARTER = Object.fromEntries([
