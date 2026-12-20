@@ -33,6 +33,26 @@ const FITTING = { expense: ["expense", "investment", "correction"], income: ["in
 export const groupOf = (category, categories = {}) =>
   categories[category]?.group || (category === REFUND ? "refund" : category === INVESTMENT ? "investment" : "");
 
+/** A first set of categories for someone who starts without data. Without a time, so that any change made by the user wins when devices are merged. */
+export const STARTER = Object.fromEntries([
+  ["Groceries", "expense", "Lebensmittel"], ["Eating out", "expense", "Essen gehen"], ["Housing", "expense", "Wohnen"], ["Utilities", "expense", "Nebenkosten"],
+  ["Transport", "expense", "Verkehr"], ["Health", "expense", "Gesundheit"], ["Clothing", "expense", "Kleidung"], ["Children", "expense", "Kinder"],
+  ["Leisure", "expense", "Freizeit"], ["Travel", "expense", "Reisen"], ["Subscriptions", "expense", "Abos"], ["Gifts", "expense", "Geschenke"], ["Other", "expense", "Sonstiges"],
+  ["Salary", "income", "Gehalt"], ["Interest", "income", "Zinsen"], ["Other income", "income", "Sonstige Einnahmen"],
+  ["Refunds", "refund", "Erstattungen"], ["Investments", "investment", "Geldanlage"], ["Transfer", "transfer", "Umbuchung"],
+].map(([name, group, de]) => [name, { group, names: { de }, hidden: false, modified: "" }]));
+
+// Amounts are kept in hundredths, so currencies with three decimals are not offered.
+export const CURRENCIES = ["AUD", "BRL", "CAD", "CHF", "CNY", "CZK", "DKK", "EUR", "GBP", "HKD", "HUF", "ILS", "INR", "JPY", "MXN", "NOK", "NZD", "PLN", "RON", "SEK", "SGD", "TRY", "UAH", "USD", "ZAR"];
+const OF_REGION = { LI: "CHF", GG: "GBP", JE: "GBP", IM: "GBP", GL: "DKK", FO: "DKK", EC: "USD", SV: "USD", PR: "USD" };
+
+/** The currency to propose for a language setting such as "en-GB"; the euro if it is not clear. */
+export function currencyFor(locale) {
+  let region;
+  try { region = new Intl.Locale(locale).maximize().region; } catch { /* not a language setting */ }
+  return OF_REGION[region] ?? CURRENCIES.find(c => c !== "EUR" && c.slice(0, 2) === region) ?? "EUR";
+}
+
 /** The categories, or the subcategories of one, to offer for "expense", "income" or "transfer". `used` are the entries of that type. */
 export function choices(used, categories, type, category) {
   const inner = category !== undefined, prefix = category + "\n";
@@ -231,7 +251,10 @@ function latest(a = {}, b = {}, canonicalOf) {
 
 /** Keeps the latest version of every entry. The result does not depend on the order of a and b. */
 export function merge(a, b) {
-  if (a.currency !== b.currency) throw new Error("The two files use different currencies.");
+  // a side where nothing was ever entered has not really chosen a currency
+  const unused = d => !d.entries.length && !Object.keys(d.deleted).length;
+  const currency = a.currency === b.currency || unused(b) ? a.currency : unused(a) ? b.currency : null;
+  if (!currency) throw new Error(`The two files use different currencies (${a.currency} and ${b.currency}), so they cannot be merged.`);
   const deleted = { ...a.deleted }, byId = new Map(a.entries.map(e => [e.id, e]));
   for (const [id, time] of Object.entries(b.deleted)) if (!(deleted[id] >= time)) deleted[id] = time;
   for (const e of b.entries) {
@@ -240,7 +263,7 @@ export function merge(a, b) {
   }
   const entries = [...byId.values()].filter(e => !(deleted[e.id] >= e.modified));
   for (const e of entries) delete deleted[e.id];
-  return bundle(a.currency, entries, deleted, latest(a.categories, b.categories, canonicalCategory), latest(a.investments, b.investments, canonicalRecord));
+  return bundle(currency, entries, deleted, latest(a.categories, b.categories, canonicalCategory), latest(a.investments, b.investments, canonicalRecord));
 }
 
 /** How many entries, deletions, categories or broker records in `data` are missing from `file` or different there. */

@@ -1,0 +1,81 @@
+# Getting started
+
+Money is a personal expense tracker. You type in what you spend and earn, and it shows your balances and monthly totals.
+There is no account to create. What you enter stays on your device unless you save a file or set up sync.
+
+## 1. Put it on your device
+
+Open **https://holkwen.github.io/moneyapp/** and install it. After that it works offline, too.
+
+- **iPhone and iPad:** open the address in Safari, tap **Share**, then **Add to Home Screen**. Open the app from the home screen
+  *before* you enter anything: it keeps its own data there, so entries made in Safari would not appear in it. Safari can also
+  delete the data of websites you have not used for a while.
+- **Android:** open it in Chrome, then menu **⋮ > Add to home screen** (or **Install app**). The app has been used on an iPhone and on
+  Windows, but not yet tested on a real Android phone, so reports are welcome.
+- **PC:** it runs in any current browser. Edge and Chrome can install it from the address bar, and can stay connected to a file on your disk.
+
+Do not use a private window, because the browser deletes its data when you close it.
+
+## 2. Start
+
+| Start | Add an entry | Reports |
+|---|---|---|
+| <img src="docs/1-start.png" width="240" alt="The start page with currency, first account and its balance"> | <img src="docs/2-add.png" width="240" alt="The form for a new entry"> | <img src="docs/3-reports.png" width="240" alt="The report of one month"> |
+
+1. Choose your **currency**. There is one for all your entries, and it cannot be changed later.
+2. Name your **first account**, such as Checking or Cash, and enter the balance it has now.
+3. Leave **Add common categories** ticked for a first set to choose from, or start without any.
+
+More accounts, such as a credit card or savings, are added under **Accounts**. A credit card starts with 0, or with what you owe:
+add it, tap it, and use **Correct balance** with **Below zero**.
+
+## 3. Everyday use
+
+- **Expense** and **Income:** amount, category, account, **Save**. Your most frequent categories appear as buttons.
+- **Transfer:** money between two of your own accounts, such as withdrawing cash or paying the credit card bill. It is neither income nor an expense.
+- **Refund:** enter money you got back as **Income** in the category **Refunds**. It then reduces your expenses.
+- **Investment:** enter the money as an **Expense** in the category **Investments**. Reports show it separately from your spending.
+- **New category:** choose **＋ New…** in the category list.
+- **Change or delete:** find the entry under **History** and tap it.
+- **The balance does not match your bank:** enter what is missing first. Then tap the account under **Accounts** and enter the real balance.
+
+**Backup > Categories** shows what each category counts as: expense, income, refund or investment. You can change that, and hide categories
+you do not need.
+
+## 4. Save your data
+
+**Do this early.** Until you save a file, your entries exist only in this one app. They are gone if you delete it, lose the phone, or clear the browser's data.
+
+1. Under **Backup**, choose a password with at least 12 characters and keep it in a password manager. It encrypts the file.
+   **Nobody can recover it**, and without it the file cannot be opened.
+2. Save the file, which is called `money.moneyapp`. The app offers what your browser supports: **Save file** lets you choose a place, such as iCloud Drive or
+   Google Drive. **Download file** puts it into your downloads, so move a copy somewhere safe. **Create a new file** (Edge and Chrome on a PC) stays connected to it.
+3. Test it once with **Check or merge a file**.
+
+A red number next to **Backup** counts the changes that are not in the file yet.
+
+**Several devices, or no saving by hand:** the app can sync by itself through your own Google Drive. You set this up once on a PC,
+as described in [`sync/README.md`](sync/README.md).
+
+## Questions
+
+**How do I move to a new phone?** Save the file on the old one. Install the app on the new one and choose **Restore a backup**. With sync, connect the new phone afterwards as well.
+
+**I forgot the password.** The file cannot be opened any more. If the app itself still has your entries, set a new one with **Backup > Change backup password** and save the file again. With sync, tap **Sync now** instead.
+If that reports another password, because a different device saved in the meantime, delete `money.moneyapp` in Google Drive and tap it again. Every other device then has to open the new
+file once with **Check or merge a file**.
+
+**How do I get updates?** The app loads them by itself and shows "A new version of the app is ready". Your entries stay.
+
+**Can I import data?** Only from a Money file or an AndroMoney CSV export. The app does not connect to banks.
+
+**Can others see my entries?** Not through this project: it has no server. Anyone who can unlock your device can open the app, though. The [README](README.md) has the details.
+
+**How do I remove everything?** Delete the app from the home screen (in a browser, delete the site's data), and the file wherever you saved it. With sync, also delete the script in your Google account.
+
+## Help and problems
+
+This is a hobby project, shared as it is. There is no guaranteed support, and it comes without any warranty.
+
+You can report a problem under [Issues](https://github.com/holkwen/moneyapp/issues). They are public, so please **never** post your file, password, access key,
+sync address, or screenshots with real amounts. Invented figures are enough to show a problem.

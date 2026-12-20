@@ -11,7 +11,7 @@ let view = "add", form, search = "", limit = 100, opened = null, correcting = nu
 const $ = id => document.getElementById(id);
 const pad = n => String(n).padStart(2, "0");
 const today = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const money = cents => (cents / 100).toLocaleString(undefined, { style: "currency", currency: meta.currency });
+const money = (cents, currency = meta.currency) => (cents / 100).toLocaleString(undefined, { style: "currency", currency });
 const day = date => new Date(date + "T12:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
 
 /** Builds an element. Text always goes in as text, never as HTML. */
@@ -315,6 +315,7 @@ function accountsView() {
   const all = [...core.balances(entries)].sort((a, b) => b[1] - a[1]);
   const month = today().slice(0, 7), t = core.totals(entries, month, meta.categories);
   const row = (name, cents, strong) => h("div", { class: "row" }, h(strong ? "b" : "span", {}, name), h(strong ? "b" : "span", { class: "num" + (cents < 0 ? " bad" : "") }, money(cents)));
+  if (!all.length) return welcome();
   if (correcting && all.some(([n]) => n === correcting)) return correctView(correcting, all.find(([n]) => n === correcting)[1]);
   const name = h("input", { placeholder: "Name", "aria-label": "Account name", id: "account-name" });
   const start = h("input", { placeholder: "0,00", inputMode: "decimal", id: "account-start" });
@@ -544,12 +545,39 @@ const filePicker = (label, run, cls = "wide") => {
   return h("div", {}, input, h("button", { class: cls, onclick: () => input.click() }, label));
 };
 const importer = cls => filePicker("Import AndroMoney CSV", importCsv, cls);
+const GUIDE = "https://github.com/holkwen/moneyapp/blob/main/GUIDE.md";
+const guideLink = () => h("p", { class: "quiet" }, h("a", { href: GUIDE, target: "_blank", rel: "noopener noreferrer" }, "Getting started: a short guide"));
+const currencyName = code => { try { return `${code} – ${new Intl.DisplayNames("en", { type: "currency" }).of(code)}`; } catch { return code; } };
 
 function welcome() {
+  const used = entries.length > 0 || Object.keys(meta.deleted).length > 0, proposal = used ? meta.currency : core.currencyFor(navigator.language);
+  const currency = h("select", { id: "currency", disabled: used }, [...new Set([...core.CURRENCIES, proposal])].map(c => h("option", { value: c, selected: c === proposal }, currencyName(c))));
+  const name = h("input", { placeholder: "Such as Checking or Cash", id: "account-name", autocomplete: "off" }), start = h("input", { placeholder: "0,00", inputMode: "decimal", id: "account-start", autocomplete: "off" });
+  const starter = h("input", { type: "checkbox", id: "starter", checked: true }), hasCategories = Object.keys(meta.categories).length > 0;
+  const begin = guard(async () => {
+    const account = name.value.trim(), text = start.value.trim(), cents = text ? core.parseAmount(text) : 0;
+    if (!account) return toast("Enter a name for the account");
+    if (cents === null) return toast("Enter the balance as a number, such as 12,50");
+    if (!accounts().length) {
+      await serial(() => setMeta({ currency: currency.value, categories: !hasCategories && starter.checked ? { ...core.STARTER } : meta.categories }));
+      await put({ id: crypto.randomUUID(), n: nextNumber(), opening: true, date: "", time: "", cents, category: "", subcategory: "", from: "", to: account, note: "" });
+    }
+    form = null;
+    show("add");
+    toast("Ready. Enter your first expense.");
+  });
   return [h("h1", {}, "Welcome"),
     h("div", { class: "card" }, h("p", {}, "A personal expense tracker. You enter expenses and income by hand; they stay on this device unless you save a file or turn on sync to your own Google Drive."),
-      h("p", { class: "quiet" }, "This is a private, open-source project, not a bank or payment service. It never asks for bank details."), importer("primary"),
-      filePicker("Restore a backup", openBackup), h("button", { class: "wide", onclick: () => show("accounts") }, "Start empty: add an account")), aboutLink()];
+      h("p", { class: "quiet" }, "This is a private, open-source project, not a bank or payment service. It never asks for bank details."), guideLink()),
+    // only Safari on iPhone and iPad has this property; it is true in the home screen app
+    navigator.standalone === false && h("div", { class: "card warn" }, h("p", {}, "First add this page to your home screen: tap Share, then “Add to Home Screen”, and open the app from there."),
+      h("p", { class: "quiet" }, "The home screen app keeps its own data, so what you enter here in Safari would not appear there.")),
+    h("div", { class: "card" }, h("h2", {}, "Start with your first account"),
+      h("label", {}, h("span", {}, "Currency"), currency), h("label", {}, h("span", {}, "Account"), name), h("label", {}, h("span", {}, "Balance now"), start),
+      !hasCategories && h("label", { class: "check" }, h("span", {}, "Add common categories"), starter),
+      !used && h("p", { class: "quiet" }, "The currency cannot be changed later. You can add more accounts and categories at any time."),
+      h("button", { class: "primary", onclick: begin }, "Start")),
+    h("div", { class: "card" }, h("h2", {}, "Already have data?"), filePicker("Restore a backup", openBackup), importer()), aboutLink()];
 }
 
 async function importCsv(file) {
@@ -588,7 +616,9 @@ function backupView() {
       : h("button", { class: "primary", onclick: guard(saveCopy) }, "Download file"),
       filePicker("Check or merge a file", openBackup)) : passwordCard(),
     meta.key && remoteCard(),
-    Object.keys(meta.categories).length > 0 && h("div", { class: "card" }, h("label", {}, h("span", {}, "Category names"), h("select", {
+    accounts().length > 0 && h("div", { class: "card" }, h("button", { class: "row", onclick: () => show("categories") },
+      h("span", {}, "Categories", h("small", {}, "What counts as an expense, refund or investment")), h("span", { class: "quiet", "aria-hidden": "true" }, "›")),
+    Object.keys(meta.categories).length > 0 && h("label", {}, h("span", {}, "Category names"), h("select", {
       id: "language", onchange: guard(async e => { const language = e.target.value; await serial(() => setMeta({ language })); render(); }),
     }, core.LANGUAGES.map(([code, name]) => h("option", { value: code, selected: code === meta.language }, name))))),
     h("div", { class: "card" }, h("h2", {}, "Bring in data"), !meta.key && filePicker("Restore a backup", openBackup), importer()),
@@ -813,8 +843,10 @@ function openedView() {
   const total = [...core.balances(theirs.entries).values()].reduce((a, b) => a + b, 0);
   return [h("h1", {}, "Backup is readable"), h("div", { class: "card" },
     h("p", {}, `Made ${new Date(backup.created).toLocaleString()}`),
-    h("p", {}, `${theirs.entries.length.toLocaleString()} entries, total balance ${money(total)}`),
+    h("p", {}, `${theirs.entries.length.toLocaleString()} entries, total balance ${money(total, theirs.currency)}`),
     h("p", { class: same ? "good" : "" }, same ? "Identical to the data in this app." : entries.length ? `Changes only in this file: ${extra}. Only in this app: ${missing}.` : "This app is still empty."),
+    // the same entries, but a new password: without taking it over, this device could not sync any more
+    same && meta.key?.salt !== backup.salt && h("button", { class: "primary", onclick: guard(() => finish(mine, "This device now uses the file's password")) }, "Use this file's password"),
     !same && h("button", {
       class: "primary", onclick: guard(() => finish(entries.length ? core.merge(mine, theirs) : theirs, entries.length ? "Merged" : "Backup restored")),
     }, entries.length ? "Merge into this app" : "Restore this backup"),
@@ -824,6 +856,34 @@ function openedView() {
           await finish(core.replacement(mine, theirs), "Replaced");
       }),
     }, "Replace everything with this file"), back)];
+}
+
+// ---- categories ----
+
+const GROUP_NAMES = { "": "Not set", expense: "Expense", income: "Income", refund: "Refund", investment: "Investment", transfer: "Transfer", correction: "Correction" };
+
+const setCategory = (key, change) => serial(async () => {
+  const old = meta.categories[key];
+  const next = { names: {}, hidden: false, ...old, group: core.groupOf(key, meta.categories), ...change, modified: core.stamp(old?.modified) };
+  await setMeta({ categories: { ...meta.categories, [key]: next }, changes: meta.changes + 1 });
+  changed();
+});
+
+function categoriesView() {
+  const keys = [...new Set([...entries.map(e => e.category), ...Object.keys(meta.categories).map(k => k.split("\n")[0])])].filter(Boolean)
+    .sort((a, b) => names().category(a).localeCompare(names().category(b)));
+  return [h("h1", {}, "Categories"),
+    h("div", { class: "card" }, h("p", { class: "quiet" }, "The group decides what entries count as, including past ones. Refunds reduce expenses. Investments are shown separately. Corrections change only the balance."),
+      h("p", { class: "quiet" }, "If it is not set, money spent is an expense and money received is income. To add a category, choose “New…” while entering something.")),
+    h("div", { class: "card" }, keys.map(k => {
+      const hidden = !!meta.categories[k]?.hidden, name = names().category(k), group = core.groupOf(k, meta.categories);
+      return h("div", { class: "category" + (hidden ? " hidden-one" : "") }, h("span", {}, name),
+        h("select", { "aria-label": `Group of ${name}`, onchange: guard(async e => { await setCategory(k, { group: e.target.value }); render(); }) },
+          Object.entries(GROUP_NAMES).map(([g, text]) => h("option", { value: g, selected: g === group }, text))),
+        h("button", { "aria-label": `${hidden ? "Show" : "Hide"} ${name}`, onclick: guard(async () => { await setCategory(k, { hidden: !hidden }); render(); }) }, hidden ? "Show" : "Hide"));
+    })),
+    h("p", { class: "quiet" }, "Hidden categories are no longer offered for new entries. Their past entries stay."),
+    h("button", { class: "wide", onclick: () => show("backup") }, "Back")];
 }
 
 // ---- about ----
@@ -844,7 +904,7 @@ function aboutView() {
     section("Passwords", "The backup password is one you invent. It only encrypts your file, is never sent anywhere, and cannot be recovered.",
       "The access key belongs to your own sync script. The app never needs your bank details or the password of any other account, so do not enter them."),
     section("Keep in mind", "Entries in the app are protected by your device's lock, not by the backup password. Removing the app or clearing browser data can delete them, so save the file or use sync."),
-    section("Source code", h("p", {}, h("a", { href: "https://github.com/holkwen/moneyapp", target: "_blank", rel: "noopener noreferrer" }, "github.com/holkwen/moneyapp")), "MIT license, without any warranty.", version),
+    section("Source code", h("p", {}, h("a", { href: "https://github.com/holkwen/moneyapp", target: "_blank", rel: "noopener noreferrer" }, "github.com/holkwen/moneyapp")), "MIT license, without any warranty or guaranteed support.", guideLink(), version),
     h("button", { class: "wide", onclick: () => show(accounts().length ? "backup" : "add") }, "Back")];
 }
 
@@ -869,7 +929,7 @@ async function watchForUpdates() {
 
 // ---- frame ----
 
-const VIEWS = { add: ["Add", addView], history: ["History", historyView], reports: ["Reports", reportsView], accounts: ["Accounts", accountsView], backup: ["Backup", backupView], about: [null, aboutView], investments: [null, investmentsView], trade: [null, tradeView] };
+const VIEWS = { add: ["Add", addView], history: ["History", historyView], reports: ["Reports", reportsView], accounts: ["Accounts", accountsView], backup: ["Backup", backupView], about: [null, aboutView], categories: [null, categoriesView], investments: [null, investmentsView], trade: [null, tradeView] };
 
 function show(name, keepOpened = false) {
   if (!keepOpened) opened = null;

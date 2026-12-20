@@ -125,6 +125,25 @@ const replaced = core.replacement(merged, sample);
 assert.deepEqual(sort(core.merge(replaced, merged)), sort(replaced), "a replacement wins over the old data");
 assert.ok(core.stamp("2999-01-01T00:00:00.000Z") > "2999-01-01T00:00:00.000Z");
 
+// starting without data
+{
+  const starter = core.bundle("USD", [], {}, core.STARTER);
+  core.checkData(starter);
+  assert.deepEqual(["en-GB", "en-US", "de", "de-CH", "cs", "bg-BG", "ru", "", "ja"].map(core.currencyFor), ["GBP", "USD", "EUR", "CHF", "CZK", "EUR", "EUR", "EUR", "JPY"]);
+  for (const c of core.CURRENCIES) assert.ok(new Intl.NumberFormat("en", { style: "currency", currency: c }).resolvedOptions().maximumFractionDigits <= 2, c);
+  assert.deepEqual(core.choices([], core.STARTER, "transfer"), ["Transfer"]);
+  assert.ok(core.choices([], core.STARTER, "income").includes("Refunds") && !core.choices([], core.STARTER, "expense").includes("Refunds"));
+  assert.equal(core.kindOf({ category: "Refunds", from: "", to: "A" }, core.STARTER), "refund");
+  // a new device that has not entered anything takes the currency of the file; otherwise different currencies are refused
+  const blank = core.bundle("EUR", [], {}), dollars = { ...sample, currency: "USD" };
+  assert.deepEqual([core.merge(blank, dollars).currency, core.merge(dollars, blank).currency], ["USD", "USD"]);
+  assert.throws(() => core.merge(sample, dollars), /different currencies/);
+  assert.throws(() => core.merge({ ...blank, deleted: { x: "2026-12-19T10:00:00.000Z" } }, dollars), /different currencies/);
+  // starting on a second device never undoes a change made on the first
+  const edited = { ...core.STARTER, Other: { ...core.STARTER.Other, hidden: true, modified: core.stamp("") } }, first = core.bundle("USD", sample.entries, {}, edited);
+  assert.ok(core.merge(first, starter).categories.Other.hidden && core.merge(starter, first).categories.Other.hidden);
+}
+
 const [csv, out, password] = process.argv.slice(2);
 if (csv) {
   const { entries, currency, skipped } = core.fromAndroMoney(readFileSync(csv, "utf8"));

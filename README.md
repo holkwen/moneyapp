@@ -5,6 +5,8 @@ expenses, income and transfers by hand, and it shows your account balances and m
 
 **App:** https://holkwen.github.io/moneyapp/
 
+**New here?** [Getting started](GUIDE.md) explains installing it on a phone, the first steps, and saving your data.
+
 This is a private hobby project. It is not a bank, a payment service or a shop, and it is not affiliated with one.
 It never asks for bank details, card numbers, or the password of any other account, and it cannot move money.
 
@@ -59,9 +61,9 @@ Setup is described in [`sync/README.md`](sync/README.md).
 - Search, editing and undo
 - Merging of changes from several devices, keeping the latest version of each entry
 - Import of AndroMoney CSV exports
+- A first set of common categories, and groups that decide what counts as an expense, refund or investment
 
-There is one currency per file. The category names `Возврат` (refunds, deducted from expenses) and `Инвестиции` (investments, shown separately)
-have a special meaning.
+There is one currency per file. The app is in English; the common categories can also be shown in German.
 
 ## For developers
 
@@ -79,6 +81,11 @@ Plain JavaScript without a build step. Node.js is only needed to run it locally,
 
 - Run locally: `node serve.mjs`, then open http://localhost:8080 (or `start.cmd` on Windows)
 - Test: `node test.mjs`
+
+## Support
+
+This is a hobby project, shared as it is, without guaranteed support. Problems can be reported under [Issues](https://github.com/holkwen/moneyapp/issues).
+They are public: never post your file, password, access key, sync address or real amounts.
 
 ## License
 

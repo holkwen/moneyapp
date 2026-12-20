@@ -54,6 +54,11 @@ h2 + .row, .row:first-child { border-top: 0; }
 .right { text-align: right; }
 .spaced { margin-top: 12px; }
 label.check { grid-template-columns: 1fr auto; }
+.category { display: grid; grid-template-columns: 1fr 124px 64px; align-items: center; gap: 6px; border-top: 1px solid var(--line); padding: 4px 0; }
+.category:first-child { border-top: 0; }
+.category > span { min-width: 0; overflow-wrap: anywhere; }
+.category button { padding: 4px; font-size: 14px; background: none; color: var(--accent); }
+.hidden-one > span, .hidden-one > select { opacity: .5; }
 .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .stepper { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
