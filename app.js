@@ -444,7 +444,7 @@ function investmentsView() {
 
 const newTrade = () => {
   const brokers = Object.keys(portfolio().last).sort();
-  return { type: "Buy", broker: brokers.includes("Scalable") ? "Scalable" : brokers[0], isin: "", other: false, otherIsin: "", otherName: "", date: today(), shares: "", amount: "", tax: "", plan: false };
+  return { type: "Buy", broker: brokers[0], isin: "", other: false, otherIsin: "", otherName: "", date: today(), shares: "", amount: "", tax: "", plan: false };
 };
 const oldTrade = t => {
   const known = portfolio().holdings.some(x => x.isin === t.isin), local = s => String(s).replace(".", (1.5).toLocaleString()[1]);
