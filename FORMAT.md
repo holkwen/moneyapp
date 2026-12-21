@@ -44,7 +44,7 @@ Once the desktop app saved broker data, `schema` is `3` and the data has `catego
 id to a record with at least `modified`; when merging, the latest one wins. A deleted record is `{ "deleted": true, "modified" }`.
 Apps that do not use these records must keep them unchanged. Numbers are text with a decimal point, so nothing is rounded.
 
-- From an export (`source` names the importer, such as `trade-republic`): `broker`, `when`, `type` (`Buy`, `Sell`, `Dividend`, `Interest`,
+- From an export (`source` names the importer, such as `my-broker`): `broker`, `when`, `type` (`Buy`, `Sell`, `Dividend`, `Interest`,
   `Transfer`, `Internal`, `Fee`, `Tax`, `SharesOut`, `SharesIn`, or `Unknown` if the line was not understood), `isin`, `name`, `shares`,
   `cash` (change of the cash balance after fee and tax), `fee`, `tax`, `price`, `value`, `partner`, `partnerAccount`, `text`, `planned`
   (bought by a savings plan), and `original`: the line of the export by column name, so that it can be read again later.
