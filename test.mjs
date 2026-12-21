@@ -106,6 +106,17 @@ assert.notEqual(JSON.parse(await core.encryptBackup(sample, key)).iv, JSON.parse
 await assert.rejects(open(text, "wrong password"), /Wrong password/);
 for (const change of [{ created: "2030-01-01T00:00:00.000Z" }, { data: JSON.parse(text).data.replace(/^./, c => c === "A" ? "B" : "A") }])
   await assert.rejects(open(JSON.stringify({ ...JSON.parse(text), ...change })), /Wrong password/);
+assert.equal(JSON.parse(text).version, 2, "compressed");
+await assert.rejects(open(JSON.stringify({ ...JSON.parse(text), version: 1 })), /Wrong password/, "the version is authenticated, too");
+{ // version 1, as written by browsers without CompressionStream and by older versions, is still read
+  const saved = globalThis.CompressionStream; globalThis.CompressionStream = undefined;
+  const old = await core.encryptBackup(sample, key); globalThis.CompressionStream = saved;
+  assert.equal(JSON.parse(old).version, 1); assert.deepEqual(await open(old), sample);
+  const many = { ...sample, entries: Array.from({ length: 500 }, (_, i) => ({ ...sample.entries[0], id: "id-" + i, n: i + 1 })) };
+  globalThis.CompressionStream = undefined; const big1 = await core.encryptBackup(many, key); globalThis.CompressionStream = saved;
+  const big2 = await core.encryptBackup(many, key);
+  assert.ok(big2.length * 5 < big1.length, `compressed ${big2.length} vs ${big1.length}`); assert.deepEqual(await open(big2), many);
+}
 assert.throws(() => core.readHeader("{}"), /not a backup/);
 assert.throws(() => core.checkData({ ...sample, entries: [...sample.entries, sample.entries[0]] }), /not valid/);
 
@@ -154,6 +165,7 @@ if (csv) {
   const b = core.balances(entries);
   console.log(`${entries.length} entries, ${skipped} skipped, total ${[...b.values()].reduce((a, x) => a + x, 0) / 100} ${currency}`);
   console.log(Object.fromEntries([...b].map(([k, v]) => [k, v / 100])), "2026:", core.totals(entries, "2026", chosen));
+  if (process.env.MONEYAPP_FILE_VERSION === "1") globalThis.CompressionStream = undefined; // a file as older versions wrote it
   if (out) writeFileSync(out, await core.encryptBackup(core.bundle(currency, entries, {}, chosen), await core.deriveKey(password)));
 }
 console.log("all tests passed");

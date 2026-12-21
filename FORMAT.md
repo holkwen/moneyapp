@@ -1,10 +1,10 @@
-# Backup file format, version 1
+# Backup file format, version 2
 
 The file `money.moneyapp` is JSON text:
 
 | Field | Meaning |
 |---|---|
-| `format`, `version` | `moneyapp-backup`, `1` |
+| `format`, `version` | `moneyapp-backup`, `2` (or `1`, see below) |
 | `created` | UTC time, ISO 8601 |
 | `iterations`, `salt` | PBKDF2 settings; the salt is 16 bytes in base64 |
 | `iv` | 12 random bytes in base64, new for every backup |
@@ -12,6 +12,8 @@ The file `money.moneyapp` is JSON text:
 
 - Key: PBKDF2-HMAC-SHA256 of the password (UTF-8, Unicode NFC), 32 bytes.
 - Additional authenticated data: the UTF-8 string `format|version|created|iterations|salt|iv`, using the exact text in the file.
+- Version 2: the plaintext is the data as UTF-8 JSON, compressed with gzip (RFC 1952). Version 1: the same JSON without compression.
+  Apps read both and write version 2; a browser without `CompressionStream` writes version 1.
 
 The decrypted data is JSON: `{ "schema": 1, "currency": "EUR", "entries": [...], "deleted": {...} }`.
 

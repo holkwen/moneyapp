@@ -332,6 +332,10 @@ export const sha256 = async text => toBase64(new Uint8Array(await crypto.subtle.
 /** The header is authenticated, so changing any part of it makes decryption fail. */
 const headerOf = b => utf8.encode([b.format, b.version, b.created, b.iterations, b.salt, b.iv].join("|"));
 
+// Version 2 compresses the data with gzip before it is encrypted. Version 1 files are still read.
+const canCompress = () => typeof CompressionStream === "function" && typeof DecompressionStream === "function";
+const through = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+
 /** Slow on purpose. The resulting key can be stored by the browser but never read out again. */
 export async function deriveKey(password, salt = toBase64(crypto.getRandomValues(new Uint8Array(16))), iterations = ITERATIONS) {
   const base = await crypto.subtle.importKey("raw", utf8.encode(password.normalize("NFC")), "PBKDF2", false, ["deriveKey"]);
@@ -342,8 +346,10 @@ export async function deriveKey(password, salt = toBase64(crypto.getRandomValues
 
 export async function encryptBackup(data, { key, salt, iterations }, created = new Date()) {
   const iv = crypto.getRandomValues(new Uint8Array(12)); // must be new for every backup
-  const backup = { format: FORMAT, version: 1, created: created.toISOString(), iterations, salt, iv: toBase64(iv) };
-  const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: headerOf(backup) }, key, utf8.encode(JSON.stringify(data)));
+  const compress = canCompress(); // browsers without it write version 1, which every version of the app reads
+  const backup = { format: FORMAT, version: compress ? 2 : 1, created: created.toISOString(), iterations, salt, iv: toBase64(iv) };
+  const plain = utf8.encode(JSON.stringify(data));
+  const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: headerOf(backup) }, key, compress ? await through(plain, new CompressionStream("gzip")) : plain);
   return JSON.stringify({ ...backup, data: toBase64(new Uint8Array(sealed)) });
 }
 
@@ -351,7 +357,8 @@ export function readHeader(text) {
   let b;
   try { b = JSON.parse(text); } catch { /* reported below */ }
   if (b?.format !== FORMAT) throw new Error("This is not a backup from this app.");
-  if (b.version !== 1) throw new Error("This backup was made by a newer version of the app.");
+  if (b.version !== 1 && b.version !== 2) throw new Error("This backup was made by a newer version of the app.");
+  if (b.version === 2 && !canCompress()) throw new Error("This browser is too old to open this backup. Please update it.");
   if (!Number.isInteger(b.iterations) || b.iterations < 100_000 || b.iterations > 10_000_000) throw new Error("The backup header is damaged.");
   return b;
 }
@@ -362,6 +369,9 @@ export async function decryptBackup(backup, { key }) {
   try {
     plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64(backup.iv), additionalData: headerOf(backup) }, key, fromBase64(backup.data));
   } catch { throw new Error("Wrong password, or the file is damaged."); }
+  if (backup.version === 2) {
+    try { plain = await through(new Uint8Array(plain), new DecompressionStream("gzip")); } catch { throw new Error("The file is damaged."); }
+  }
   const data = JSON.parse(new TextDecoder().decode(plain));
   checkData(data);
   return data;
