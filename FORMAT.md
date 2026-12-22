@@ -50,7 +50,7 @@ Apps that do not use these records must keep them unchanged. Numbers are text wi
   (bought by a savings plan), and `original`: the line of the export by column name, so that it can be read again later.
 - Typed by the user (`source` is `own`): `broker`, `date`, `type`, `isin`, `name`, `shares`, `amount`, `tax`, `plan`, `entered`, and `known`,
   the time of the broker's last exported line at that moment. It counts only until an export covers it.
-- `prices|latest` (`source` is `prices`): `values` maps an ISIN to its last known `price` in euros and the local `time` of that price.
+- `prices|latest` (`source` is `prices`): `values` maps an ISIN to its last known `price` in the main currency and the local `time` of that price.
 
 ## Several currencies (schema 4)
 
