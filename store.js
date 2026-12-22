@@ -1,5 +1,6 @@
 // Everything is kept in the browser's IndexedDB on this device.
-let db;
+let db, seen; // seen: the revision this tab last read or wrote. Every write gives the data a new one.
+const channel = globalThis.BroadcastChannel && new BroadcastChannel("money"); // tells other tabs about a write
 
 const done = tx => new Promise((resolve, reject) => {
   tx.oncomplete = () => resolve();
@@ -17,10 +18,28 @@ export async function open() {
     request.result.createObjectStore("meta");
   };
   db = await result(request);
+  return load();
+}
+
+export async function load() {
   const tx = db.transaction(["entries", "meta"]);
-  const [entries, meta] = await Promise.all([
-    result(tx.objectStore("entries").getAll()), result(tx.objectStore("meta").get("meta"))]);
+  const [entries, meta, revision] = await Promise.all([
+    result(tx.objectStore("entries").getAll()), result(tx.objectStore("meta").get("meta")), result(tx.objectStore("meta").get("revision"))]);
+  seen = revision;
   return { entries, meta };
+}
+
+/** Whether another tab saved something since this one last read or wrote. */
+export const outdated = async () => await result(db.transaction("meta").objectStore("meta").get("revision")) !== seen;
+
+export const onOtherTab = f => channel?.addEventListener("message", f);
+
+async function finish(tx) {
+  const revision = crypto.randomUUID();
+  tx.objectStore("meta").put(revision, "revision");
+  await done(tx);
+  seen = revision;
+  channel?.postMessage("saved");
 }
 
 /** Saves one change together with the bookkeeping, so both succeed or neither does. */
@@ -29,7 +48,7 @@ export async function save({ put, remove, meta }) {
   if (put) tx.objectStore("entries").put(put);
   if (remove) tx.objectStore("entries").delete(remove);
   tx.objectStore("meta").put(meta, "meta");
-  await done(tx);
+  await finish(tx);
 }
 
 export async function replaceAll(entries, meta) {
@@ -38,5 +57,5 @@ export async function replaceAll(entries, meta) {
   store.clear();
   for (const e of entries) store.put(e);
   tx.objectStore("meta").put(meta, "meta");
-  await done(tx);
+  await finish(tx);
 }

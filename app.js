@@ -54,9 +54,16 @@ function names() {
   return shown;
 }
 
-// Changes run one after another, so a sync can never overwrite an entry saved at the same moment.
+// Changes run one after another, so a sync can never overwrite an entry saved at the same moment. The lock does the same
+// between tabs, and each change starts from what another tab may have saved. Never use serial inside serial: it would wait forever.
 let queue = Promise.resolve();
-const serial = f => { const run = queue.then(f); queue = run.catch(() => {}); return run; };
+const locked = (name, f) => (navigator.locks ? navigator.locks.request(name, f) : f());
+const refresh = async () => {
+  if (!await store.outdated()) return;
+  const saved = await store.load();
+  [entries, meta] = [saved.entries, { ...meta, ...saved.meta }];
+};
+const serial = f => { const run = queue.then(() => locked("money-data", async () => { await refresh(); return f(); })); queue = run.catch(() => {}); return run; };
 
 const put = entry => serial(async () => {
   const { [entry.id]: deletedAt = "", ...deleted } = meta.deleted, before = entry.modified ?? "";
@@ -69,6 +76,7 @@ const put = entry => serial(async () => {
 });
 const remove = entry => serial(async () => {
   const current = entries.find(e => e.id === entry.id);
+  if (!current) return; // another tab was faster
   const next = { ...meta, changes: meta.changes + 1, deleted: { ...meta.deleted, [entry.id]: core.stamp(current.modified) } };
   await store.save({ remove: entry.id, meta: next });
   meta = next;
@@ -652,7 +660,7 @@ function backupView() {
 function remoteCard() {
   if (meta.remote) return h("details", { class: "card" }, h("summary", {}, t("Automatic sync")),
     h("p", { class: "quiet" }, t("On opening and after every change, this app syncs with the script in your Google account.")),
-    h("button", { class: "wide", onclick: guard(async () => { clearTimeout(timer); await running?.catch(() => {}); await setMeta({ remote: null }); syncError = ""; render(); toast(t("Automatic sync is off on this device")); }) }, t("Turn off on this device")));
+    h("button", { class: "wide", onclick: guard(async () => { clearTimeout(timer); await running?.catch(() => {}); await serial(() => setMeta({ remote: null })); syncError = ""; render(); toast(t("Automatic sync is off on this device")); }) }, t("Turn off on this device")));
   const address = h("input", { type: "url", id: "sync-address", placeholder: "https://script.google.com/…/exec", autocomplete: "off", "aria-label": t("Sync address") });
   const secret = h("input", { type: "password", id: "sync-key", placeholder: t("Access key"), autocomplete: "off", "aria-label": t("Access key") });
   return h("details", { class: "card" }, h("summary", {}, t("Automatic sync")),
@@ -681,7 +689,7 @@ function passwordForm() {
       if (one.value.length < 12) return toast(t("Use at least 12 characters"));
       if (one.value !== two.value) return toast(t("The two passwords are different"));
       const key = await core.deriveKey(one.value);
-      await setMeta({ key, tested: false, changes: Math.max(1, meta.changes) });
+      await serial(() => setMeta({ key, tested: false, changes: Math.max(1, meta.changes) }));
       render();
       toast(t("Password set. Now save the file."));
     }),
@@ -704,7 +712,7 @@ async function saveCopy() {
     h("a", { href: url, download: FILE }).click();
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
-  await setMeta({ lastBackup: now.toISOString(), changes: Math.max(0, meta.changes - included) });
+  await serial(() => setMeta({ lastBackup: now.toISOString(), changes: Math.max(0, meta.changes - included) }));
   render();
   toast(share ? t("File shared") : t("Saved to your downloads"));
 }
@@ -721,8 +729,12 @@ async function link(create) {
 }
 
 /** Merges the connected file into the app, then writes the result back if the file lacks anything. */
-const sync = (file = meta.file) => serial(async () => {
+async function sync(file = meta.file) {
+  // asked before the lock is taken, so that other tabs do not wait for the answer
   if (await file.requestPermission({ mode: "readwrite" }) !== "granted") throw new Error(t("The browser was not allowed to use the file."));
+  return serial(() => syncFile(file));
+}
+async function syncFile(file) {
   const text = await (await file.getFile()).text(), mine = data();
   let all = mine, theirs = null;
   if (text) {
@@ -743,7 +755,7 @@ const sync = (file = meta.file) => serial(async () => {
   const change = { file, changes: 0, lastBackup: now.toISOString(), tested: meta.tested || !!theirs };
   if (arrived) await setAll(all, change, true); else await setMeta(change);
   return arrived;
-});
+}
 
 // ---- automatic sync through a script in the user's Google account (sync/Code.gs) ----
 
@@ -766,6 +778,7 @@ async function callScript(url, body) {
 
 /** Merges Drive's version into the app and saves ours if it lacks anything. Entries can be added while it runs. */
 async function exchange(url, key) {
+  await serial(() => {}); // another tab may just have synced
   let base = url === meta.remote?.url ? meta.remote.hash : "unknown", need = base !== "unknown" && meta.changes > 0, arrived = 0;
   for (let i = 0; i < 5; i++) {
     const included = meta.changes, text = need ? await core.encryptBackup(data(), meta.key) : undefined;
@@ -799,7 +812,7 @@ async function exchange(url, key) {
 }
 
 function remoteSync(url = meta.remote.url, key = meta.remote?.key) {
-  return running ??= exchange(url, key).then(n => { syncError = ""; return n; }, e => { syncError = e.message; throw e; }).finally(() => {
+  return running ??= locked("money-sync", () => exchange(url, key)).then(n => { syncError = ""; return n; }, e => { syncError = e.message; throw e; }).finally(() => {
     running = null;
     if (meta.changes && !syncError) changed(); // something was entered at the last moment
   });
@@ -812,6 +825,9 @@ function changed() {
   else guard(autoSync)();
 }
 
+/** Whether the view can be drawn again without losing something half done. */
+const undisturbed = () => (view === "add" ? !form?.amount && !form?.original : !opened && !correcting && !trade && view !== "backup");
+
 /** Syncs without being asked, if it is set up and allowed. Never disturbs a half-typed entry. */
 async function autoSync() {
   if (!meta.key) return;
@@ -822,7 +838,7 @@ async function autoSync() {
     if (!meta.file || await meta.file.queryPermission({ mode: "readwrite" }) !== "granted") return;
     arrived = await sync();
   }
-  if (view === "add" ? arrived && !form?.amount && !form?.original : !opened && !correcting && !trade && view !== "backup") render();
+  if (undisturbed() && (view !== "add" || arrived)) render();
   else navigation();
   if (arrived) toast(tf("Changes from other devices: {0}", arrived));
 }
@@ -852,30 +868,33 @@ function openedView() {
   }
   const { data: theirs, backup } = opened, mine = data();
   const missing = core.differences(mine, theirs), extra = core.differences(theirs, mine), same = !missing && !extra;
-  const finish = async (d, text) => {
+  const finish = async (result, text) => { // the result is worked out from what is in the app at that moment
     // all devices sharing a file need the same password; a new device simply takes the file's
     const adopt = !meta.key || (meta.key.salt !== backup.salt && confirm(t("This file was saved with another password. Use that password in this app from now on?")));
-    await serial(() => setAll(d, { changes: core.differences(d, theirs), lastBackup: backup.created, key: adopt ? opened.key : meta.key, tested: adopt || meta.tested }));
+    await serial(() => {
+      const d = result(data());
+      return setAll(d, { changes: core.differences(d, theirs), lastBackup: backup.created, key: adopt ? opened.key : meta.key, tested: adopt || meta.tested });
+    });
     opened = null;
     show("accounts");
     toast(text);
     changed();
   };
-  if (meta.key?.salt === backup.salt && !meta.tested) guard(setMeta)({ tested: true });
+  if (meta.key?.salt === backup.salt && !meta.tested) guard(() => serial(() => setMeta({ tested: true })))();
   const total = [...core.balances(theirs.entries).values()].reduce((a, b) => a + b, 0);
   return [h("h1", {}, t("Backup is readable")), h("div", { class: "card" },
     h("p", {}, tf("Made {0}", new Date(backup.created).toLocaleString())),
     h("p", {}, tf("{0} entries, total balance {1}", theirs.entries.length.toLocaleString(), money(total, theirs.currency))),
     h("p", { class: same ? "good" : "" }, same ? t("Identical to the data in this app.") : entries.length ? tf("Changes only in this file: {0}. Only in this app: {1}.", extra, missing) : t("This app is still empty.")),
     // the same entries, but a new password: without taking it over, this device could not sync any more
-    same && meta.key?.salt !== backup.salt && h("button", { class: "primary", onclick: guard(() => finish(mine, t("This device now uses the file's password"))) }, t("Use this file's password")),
+    same && meta.key?.salt !== backup.salt && h("button", { class: "primary", onclick: guard(() => finish(now => now, t("This device now uses the file's password"))) }, t("Use this file's password")),
     !same && h("button", {
-      class: "primary", onclick: guard(() => finish(entries.length ? core.merge(mine, theirs) : theirs, entries.length ? t("Merged") : t("Backup restored"))),
+      class: "primary", onclick: guard(() => finish(now => (now.entries.length ? core.merge(now, theirs) : theirs), entries.length ? t("Merged") : t("Backup restored"))),
     }, entries.length ? t("Merge into this app") : t("Restore this backup")),
     !same && entries.length > 0 && h("button", {
       class: "wide link bad", onclick: guard(async () => {
         if (confirm(tf("Go back to this file? Its {0} entries replace the {1} in this app, and later changes are lost on your other devices too.", theirs.entries.length, entries.length)))
-          await finish(core.replacement(mine, theirs), t("Replaced"));
+          await finish(now => core.replacement(now, theirs), t("Replaced"));
       }),
     }, t("Replace everything with this file")), back)];
 }
@@ -992,6 +1011,10 @@ try {
   meta = { ...meta, ...saved.meta };
   await i18n.load(meta.uiLanguage);
   render();
+  store.onOtherTab(guard(async () => {
+    await serial(() => {}); // reads what the other tab saved
+    if (undisturbed() && !document.activeElement?.matches("input")) render(); else navigation();
+  }));
   guard(autoSync)();
   navigator.storage?.persist?.(); // asks the browser not to clear the data on its own
   watchForUpdates().catch(console.error);
