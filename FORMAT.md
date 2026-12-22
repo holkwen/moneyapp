@@ -52,6 +52,21 @@ Apps that do not use these records must keep them unchanged. Numbers are text wi
   the time of the broker's last exported line at that moment. It counts only until an export covers it.
 - `prices|latest` (`source` is `prices`): `values` maps an ISIN to its last known `price` in euros and the local `time` of that price.
 
+## Several currencies (schema 4)
+
+Once an account in another currency was added, `schema` is `4` and the data also has `categories`, `investments` (both possibly empty),
+`accounts` and `currencies`. `currency` stays the main currency.
+
+- `accounts` maps an account's name to `{ "currency", "modified" }`. Accounts missing there, or with an empty `currency`, are in the main one.
+- `currencies` maps a code to `{ "name", "decimals", "rates", "modified" }`. `decimals` (0 to 8) says how small a unit is: 2 for cents, 8 for
+  satoshis. `rates` maps a day (`YYYY-MM-DD`) to what one whole unit was worth in the main currency from that day on, as text with a decimal
+  point. Only the user enters rates. On a day before the first rate, the first one counts.
+- `cents` of an entry is always its value in the main currency, fixed when the entry was made. If `from` or `to` is an account in another
+  currency, `fromUnits` or `toUnits` is the exact amount that left or arrived there, as a whole number of units. `cents` can then be 0.
+  Balances add up units; everything else uses `cents`. If the units are missing, convert `cents` at the rate of that day.
+
+When merging, the latest `modified` wins for each account and currency; rates entered on different days are all kept.
+
 `invest.js` works out the holdings from these records.
 
 `decrypt.mjs` opens a backup using only Node.js and `core.js`.

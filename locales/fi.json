@@ -268,5 +268,19 @@
   "{0}: cash": "{0}: käteinen",
   "{0}: savings": "{0}: säästöt",
   "＋ Another security…": "＋ Muu arvopaperi…",
-  "＋ New…": "＋ Uusi…"
+  "＋ New…": "＋ Uusi…",
+  "Exchange rate": "Valuuttakurssi",
+  "Exchange rates": "Valuuttakurssit",
+  "Swap direction": "Vaihda suunta",
+  "Counts as {0}.": "Lasketaan arvona {0}.",
+  "Your rate of {0}. Change it if it was different.": "Kurssisi päivältä {0}. Muuta sitä, jos se oli eri.",
+  "Received, {0}": "Saatu, {0}",
+  "Enter the amount received": "Anna saatu summa",
+  "Enter the exchange rate": "Anna valuuttakurssi",
+  "Such as XMR": "Esimerkiksi XMR",
+  "Short code": "Lyhyt koodi",
+  "Full name": "Koko nimi",
+  "Other currency…": "Muu valuutta…",
+  "Only you enter rates. The newest one values your balances; past entries keep the rate they were made with.": "Vain sinä syötät kurssit. Uusin määrittää saldojesi arvon; aiemmat kirjaukset säilyttävät kurssin, jolla ne tehtiin.",
+  "Enter a short code with 2 to 10 letters or digits": "Anna lyhyt koodi, jossa on 2–10 kirjainta tai numeroa"
 }

@@ -268,5 +268,19 @@
   "{0}: cash": "{0}: Bar",
   "{0}: savings": "{0}: Ersparnisse",
   "＋ Another security…": "＋ Anderes Wertpapier…",
-  "＋ New…": "＋ Neu…"
+  "＋ New…": "＋ Neu…",
+  "Exchange rate": "Wechselkurs",
+  "Exchange rates": "Wechselkurse",
+  "Swap direction": "Richtung tauschen",
+  "Counts as {0}.": "Zählt als {0}.",
+  "Your rate of {0}. Change it if it was different.": "Dein Kurs vom {0}. Ändere ihn, falls er anders war.",
+  "Received, {0}": "Erhalten, {0}",
+  "Enter the amount received": "Gib den erhaltenen Betrag ein",
+  "Enter the exchange rate": "Gib den Wechselkurs ein",
+  "Such as XMR": "Etwa XMR",
+  "Short code": "Kürzel",
+  "Full name": "Voller Name",
+  "Other currency…": "Andere Währung…",
+  "Only you enter rates. The newest one values your balances; past entries keep the rate they were made with.": "Kurse gibst nur du ein. Der neueste bewertet deine Salden; frühere Einträge behalten den Kurs, mit dem sie gemacht wurden.",
+  "Enter a short code with 2 to 10 letters or digits": "Gib ein Kürzel aus 2 bis 10 Buchstaben oder Ziffern ein"
 }

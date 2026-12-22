@@ -268,5 +268,19 @@
   "{0}: cash": "{0}: kontanter",
   "{0}: savings": "{0}: opsparing",
   "＋ Another security…": "＋ Et andet værdipapir…",
-  "＋ New…": "＋ Ny…"
+  "＋ New…": "＋ Ny…",
+  "Exchange rate": "Valutakurs",
+  "Exchange rates": "Valutakurser",
+  "Swap direction": "Byt retning",
+  "Counts as {0}.": "Tæller som {0}.",
+  "Your rate of {0}. Change it if it was different.": "Din kurs fra {0}. Ret den, hvis den var en anden.",
+  "Received, {0}": "Modtaget, {0}",
+  "Enter the amount received": "Indtast det modtagne beløb",
+  "Enter the exchange rate": "Indtast valutakursen",
+  "Such as XMR": "For eksempel XMR",
+  "Short code": "Kort kode",
+  "Full name": "Fulde navn",
+  "Other currency…": "Anden valuta…",
+  "Only you enter rates. The newest one values your balances; past entries keep the rate they were made with.": "Kun du indtaster kurser. Den nyeste værdisætter dine saldi; tidligere posteringer beholder den kurs, de blev lavet med.",
+  "Enter a short code with 2 to 10 letters or digits": "Indtast en kort kode med 2 til 10 bogstaver eller tal"
 }

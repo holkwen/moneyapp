@@ -268,5 +268,19 @@
   "{0}: cash": "{0}: nakit",
   "{0}: savings": "{0}: birikim",
   "＋ Another security…": "＋ Başka bir menkul kıymet…",
-  "＋ New…": "＋ Yeni…"
+  "＋ New…": "＋ Yeni…",
+  "Exchange rate": "Döviz kuru",
+  "Exchange rates": "Döviz kurları",
+  "Swap direction": "Yönü çevir",
+  "Counts as {0}.": "{0} olarak sayılır.",
+  "Your rate of {0}. Change it if it was different.": "{0} tarihli kurunuz. Farklıysa değiştirin.",
+  "Received, {0}": "Alınan, {0}",
+  "Enter the amount received": "Alınan tutarı girin",
+  "Enter the exchange rate": "Döviz kurunu girin",
+  "Such as XMR": "Örneğin XMR",
+  "Short code": "Kısa kod",
+  "Full name": "Tam ad",
+  "Other currency…": "Başka para birimi…",
+  "Only you enter rates. The newest one values your balances; past entries keep the rate they were made with.": "Kurları yalnızca siz girersiniz. En yenisi bakiyelerinizi değerler; geçmiş kayıtlar yapıldıkları kuru korur.",
+  "Enter a short code with 2 to 10 letters or digits": "2 ile 10 harf veya rakamdan oluşan kısa bir kod girin"
 }

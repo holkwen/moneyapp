@@ -1,6 +1,7 @@
 // Data rules and the encrypted backup format. No browser UI here, so Node can test it.
 // An entry: { id, n, date: "YYYY-MM-DD", time: "HH:MM" | "", cents, category, subcategory, from, to, note, modified }
 // Money leaves `from` and arrives in `to`. Both set = transfer. Opening balances also have opening: true.
+// `cents` is always the value in the main currency. For an account in another currency, fromUnits or toUnits is the exact amount there.
 
 export const ITERATIONS = 600_000;
 const FORMAT = "moneyapp-backup";
@@ -126,23 +127,75 @@ export function labels(entries, categories, language = "", app = "en") {
 
 const canonicalCategory = c => JSON.stringify([c.group, Object.entries(c.names).sort(([a], [b]) => (a < b ? -1 : 1)), !!c.hidden, c.modified]);
 
-export function balances(entries) {
+// ---- several currencies ----
+// `money` is { accounts, currencies }, as in the file. accounts maps an account to { currency, modified }; accounts missing there, or with
+// an empty currency, are in the main currency. currencies maps a code to { name, decimals, rates, modified }; rates maps a date to
+// the value of one unit in the main currency, as text. Only the user enters rates. Desktop: Currencies.cs has the same rules.
+
+export const COINS = { BTC: "Bitcoin", ETH: "Ether", USDT: "Tether", USDC: "USD Coin", BNB: "BNB", XRP: "XRP", SOL: "Solana", ADA: "Cardano", DOGE: "Dogecoin", TRX: "TRON", LTC: "Litecoin" };
+
+/** The currency of an account; empty for the main currency. */
+export const currencyOf = (account, money = {}) => money.accounts?.[account]?.currency ?? "";
+
+/** Hundredths for the known national currencies, eight decimals for everything else, on all devices. The file says which. */
+export const decimalsOf = (code, money = {}) => money.currencies?.[code]?.decimals ?? (!code || CURRENCIES.includes(code) ? 2 : 8);
+
+/** The rate on a day: the last one entered until then, or else the first one after it. Without a date, the newest. */
+export function rateOf(code, money = {}, date = "9999") {
+  const rates = money.currencies?.[code]?.rates ?? {}, days = Object.keys(rates).sort(), day = days.findLast(d => d <= date) ?? days[0];
+  return day ? { rate: Number(rates[day]), date: day } : null;
+}
+
+/** Units of a currency in cents of the main one. */
+export const toCents = (units, code, rate, money = {}) => Math.round(units / 10 ** decimalsOf(code, money) * rate * 100);
+
+/** A number as plain text with a decimal point, never 1e-7. */
+export function rateText(rate) {
+  const s = String(Number(rate.toPrecision(10)));
+  return s.includes("e") ? rate.toFixed(18).replace(/0+$/, "").replace(/\.$/, "") : s;
+}
+
+/** The currencies with one more rate. Nothing changes if that rate already applies on that day. */
+export function noteRate(currencies, code, date, rate, name) {
+  const old = currencies[code], text = rateText(rate), known = rateOf(code, { currencies }, date);
+  if (known && known.date <= date && rateText(known.rate) === text) return currencies;
+  return { ...currencies, [code]: { name: name ?? COINS[code] ?? "", decimals: decimalsOf(code), ...old, rates: { ...old?.rates, [date]: text }, modified: stamp(old?.modified) } };
+}
+
+/** What an entry moves on one side ("from" or "to"), in units of that account's currency. */
+export function unitsOf(e, side, money = {}) {
+  const code = currencyOf(e[side], money);
+  if (!code) return e.cents;
+  // missing only if two devices gave accounts with the same name different currencies
+  return e[side + "Units"] ?? Math.round(e.cents / 100 / (rateOf(code, money, e.date || undefined)?.rate ?? 1) * 10 ** decimalsOf(code, money));
+}
+
+/** Balances in each account's own currency. */
+export function balances(entries, money = {}) {
   const result = new Map();
   for (const e of entries) {
-    if (e.from) result.set(e.from, (result.get(e.from) ?? 0) - e.cents);
-    if (e.to) result.set(e.to, (result.get(e.to) ?? 0) + e.cents);
+    if (e.from) result.set(e.from, (result.get(e.from) ?? 0) - unitsOf(e, "from", money));
+    if (e.to) result.set(e.to, (result.get(e.to) ?? 0) + unitsOf(e, "to", money));
   }
   return result;
 }
 
+/** What the balances are worth now, in cents of the main currency. */
+export const worth = (entries, money = {}) => new Map([...balances(entries, money)].map(([account, units]) => {
+  const code = currencyOf(account, money);
+  return [account, code ? toCents(units, code, rateOf(code, money)?.rate ?? 0, money) : units];
+}));
+
 /**
- * The account's opening balance, changed so that its balance now is `target` cents. Income and expenses stay as they are.
+ * The account's opening balance, changed so that its balance now is `target`, in the account's currency. Income and expenses stay as they are.
  * Returns the fields to save; `id` and `n` are missing if the account has no opening balance yet.
  */
-export function openingFor(entries, account, target) {
-  const old = entries.find(e => e.opening && (e.from === account || e.to === account));
-  const start = (old ? (old.to === account ? old.cents : -old.cents) : 0) + target - (balances(entries).get(account) ?? 0);
-  return { date: "", time: "", category: "", subcategory: "", note: "", ...old, opening: true, cents: Math.abs(start), from: start < 0 ? account : "", to: start < 0 ? "" : account };
+export function openingFor(entries, account, target, money = {}) {
+  const old = entries.find(e => e.opening && (e.from === account || e.to === account)), code = currencyOf(account, money);
+  const start = (old ? (old.to === account ? unitsOf(old, "to", money) : -unitsOf(old, "from", money)) : 0) + target - (balances(entries, money).get(account) ?? 0);
+  const { fromUnits, toUnits, ...rest } = old ?? {}, units = Math.abs(start), below = start < 0;
+  return { date: "", time: "", category: "", subcategory: "", note: "", ...rest, opening: true, from: below ? account : "", to: below ? "" : account,
+    cents: code ? toCents(units, code, rateOf(code, money)?.rate ?? 0, money) : units, ...(code && { [below ? "fromUnits" : "toUnits"]: units }) };
 }
 
 /** Totals for dates starting with the prefix, such as "2026-12". Refunds reduce expenses. */
@@ -193,6 +246,32 @@ export function parseAmount(text) {
   }
   const cents = Number(m[1].replace(/[.,]/g, "")) * 100 + Number((m[2] ?? "").padEnd(2, "0"));
   return Number.isSafeInteger(cents) ? cents : null;
+}
+
+/** An amount in units of a currency with that many decimals. With more than two, a single separator is always the decimal one: 1.234 BTC. */
+export function parseUnits(text, decimals = 2) {
+  if (decimals === 2) return parseAmount(text);
+  const s = text.replace(/[\s'\p{Sc}]/gu, "");
+  const m = /^(\d+)(?:[.,](\d+))?$/.exec(s) ?? /^(\d{1,3}(?:\.\d{3})+),(\d+)$/.exec(s) ?? /^(\d{1,3}(?:,\d{3})+)\.(\d+)$/.exec(s) ?? /^(\d{1,3}(?:\.\d{3}){2,}|\d{1,3}(?:,\d{3}){2,})$/.exec(s);
+  if (!m || (m[2] ?? "").length > decimals) return null;
+  const units = Number(m[1].replace(/[.,]/g, "")) * 10 ** decimals + Number((m[2] ?? "").padEnd(decimals, "0"));
+  return Number.isSafeInteger(units) ? units : null;
+}
+
+/**
+ * An exchange rate. 88.000 can mean 88 or 88000: then the one closer to the known rate counts, or without one, `point`, the decimal
+ * separator of the user's region.
+ */
+export function parseRate(text, known, point = ".") {
+  const s = text.replace(/[\s'\p{Sc}]/gu, "");
+  let rate;
+  if (/^\d{1,3}[.,]\d{3}$/.test(s)) {
+    const small = Number(s.replace(",", ".")), big = Number(s.replace(/[.,]/, "")), far = x => Math.abs(Math.log(x / known));
+    rate = known && small ? (far(small) <= far(big) ? small : big) : s.includes(point) || !small ? small : big;
+  } else if (/^\d+([.,]\d+)?$/.test(s)) rate = Number(s.replace(",", "."));
+  else if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) rate = Number(s.replaceAll(".", "").replace(",", "."));
+  else if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) rate = Number(s.replaceAll(",", ""));
+  return rate > 0 && rate < 1e12 ? rate : null;
 }
 
 // ---- AndroMoney import ----
@@ -251,12 +330,13 @@ export function fromAndroMoney(text) {
 }
 
 // ---- merging files from several devices ----
-// Data is { schema, currency, entries, deleted, categories, investments }, where deleted maps an entry id to the time it was deleted.
-// categories exists from schema 2 on, investments from 3. Versions of the app that do not know them refuse the file instead of dropping them.
+// Data is { schema, currency, entries, deleted, categories, investments, accounts, currencies }, where deleted maps an entry id to the time it was deleted.
+// categories exists from schema 2 on, investments from 3, accounts and currencies from 4. Versions of the app that do not know them refuse the file instead of dropping them.
 // Here investments (broker records) are only kept and merged by their `modified`. invest.js looks inside.
 
-export const bundle = (currency, entries, deleted, categories = {}, investments = {}) =>
-  Object.keys(investments).length ? { schema: 3, currency, entries, deleted, categories, investments }
+export const bundle = (currency, entries, deleted, categories = {}, investments = {}, accounts = {}, currencies = {}) =>
+  Object.keys(accounts).length || Object.keys(currencies).length ? { schema: 4, currency, entries, deleted, categories, investments, accounts, currencies }
+  : Object.keys(investments).length ? { schema: 3, currency, entries, deleted, categories, investments }
   : Object.keys(categories).length ? { schema: 2, currency, entries, deleted, categories } : { schema: 1, currency, entries, deleted };
 
 /** The current time, but always later than the change it replaces, even if this device's clock is behind. */
@@ -265,7 +345,7 @@ export function stamp(previous = "") {
   return now > previous ? now : new Date(Date.parse(previous) + 1).toISOString();
 }
 
-const canonical = e => JSON.stringify([e.id, e.n, !!e.opening, e.date, e.time, e.cents, e.category, e.subcategory, e.from, e.to, e.note, e.modified]);
+const canonical = e => JSON.stringify([e.id, e.n, !!e.opening, e.date, e.time, e.cents, e.category, e.subcategory, e.from, e.to, e.note, e.modified, e.fromUnits ?? null, e.toUnits ?? null]);
 
 /** The same text for the same contents, whatever the order of the fields. */
 const canonicalRecord = r => JSON.stringify(r, (_, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
@@ -277,6 +357,13 @@ function latest(a = {}, b = {}, canonicalOf) {
     const old = all[k];
     if (!old || x.modified > old.modified || (x.modified === old.modified && canonicalOf(x) > canonicalOf(old))) all[k] = x;
   }
+  return all;
+}
+
+/** The later version of each currency, with the rates entered on either side. */
+function latestCurrencies(a = {}, b = {}) {
+  const all = latest(a, b, canonicalRecord);
+  for (const k of Object.keys(all)) if (a[k] && b[k]) all[k] = { ...all[k], rates: { ...a[k].rates, ...b[k].rates, ...all[k].rates } };
   return all;
 }
 
@@ -294,26 +381,28 @@ export function merge(a, b) {
   }
   const entries = [...byId.values()].filter(e => !(deleted[e.id] >= e.modified));
   for (const e of entries) delete deleted[e.id];
-  return bundle(currency, entries, deleted, latest(a.categories, b.categories, canonicalCategory), latest(a.investments, b.investments, canonicalRecord));
+  return bundle(currency, entries, deleted, latest(a.categories, b.categories, canonicalCategory), latest(a.investments, b.investments, canonicalRecord),
+    latest(a.accounts, b.accounts, canonicalRecord), latestCurrencies(a.currencies, b.currencies));
 }
 
-/** How many entries, deletions, categories or broker records in `data` are missing from `file` or different there. */
+/** How many entries, deletions, categories, broker records, accounts or currencies in `data` are missing from `file` or different there. */
 export function differences(data, file) {
   const known = new Map(file.entries.map(e => [e.id, canonical(e)]));
   return data.entries.filter(e => known.get(e.id) !== canonical(e)).length
     + Object.keys(data.deleted).filter(id => data.deleted[id] !== file.deleted[id]).length
     + Object.entries(data.categories ?? {}).filter(([k, c]) => !file.categories?.[k] || canonicalCategory(c) !== canonicalCategory(file.categories[k])).length
-    + Object.entries(data.investments ?? {}).filter(([k, r]) => !file.investments?.[k] || canonicalRecord(r) !== canonicalRecord(file.investments[k])).length;
+    + ["investments", "accounts", "currencies"].reduce((n, part) => n + Object.entries(data[part] ?? {}).filter(([k, r]) => !file[part]?.[k] || canonicalRecord(r) !== canonicalRecord(file[part][k])).length, 0);
 }
 
 /** Makes `next` win over `current` in every later merge, including entries it no longer contains. Categories and broker records it does not know are kept. */
 export function replacement(current, next) {
   if (!current.entries.length) return next;
-  const last = [current, next].flatMap(d => [...d.entries, ...Object.values(d.categories ?? {}), ...Object.values(d.investments ?? {})]).reduce((m, e) => (e.modified > m ? e.modified : m), ""), now = stamp(last);
+  const last = [current, next].flatMap(d => [...d.entries, ...Object.values(d.categories ?? {}), ...Object.values(d.investments ?? {}), ...Object.values(d.accounts ?? {}), ...Object.values(d.currencies ?? {})]).reduce((m, e) => (e.modified > m ? e.modified : m), ""), now = stamp(last);
   const keep = new Set(next.entries.map(e => e.id));
   const gone = [...current.entries.map(e => e.id), ...Object.keys(current.deleted)].filter(id => !keep.has(id));
   const over = name => ({ ...current[name], ...Object.fromEntries(Object.entries(next[name] ?? {}).map(([k, x]) => [k, { ...x, modified: now }])) });
-  return bundle(next.currency, next.entries.map(e => ({ ...e, modified: now })), { ...next.deleted, ...Object.fromEntries(gone.map(id => [id, now])) }, over("categories"), over("investments"));
+  return bundle(next.currency, next.entries.map(e => ({ ...e, modified: now })), { ...next.deleted, ...Object.fromEntries(gone.map(id => [id, now])) }, over("categories"), over("investments"),
+    { ...Object.fromEntries(Object.keys(current.accounts ?? {}).map(name => [name, { currency: "", modified: now }])), ...Object.fromEntries(Object.entries(next.accounts ?? {}).map(([k, x]) => [k, { ...x, modified: now }])) }, over("currencies"));
 }
 
 // ---- encrypted backups (described in FORMAT.md) ----
@@ -379,15 +468,20 @@ export async function decryptBackup(backup, { key }) {
 
 export function checkData(data) {
   const text = x => typeof x === "string";
-  if (data?.schema > 3) throw new Error("This file was saved by a newer version of the app. Please update this one.");
-  const ok = [1, 2, 3].includes(data?.schema) && text(data.currency) && Array.isArray(data.entries)
+  if (data?.schema > 4) throw new Error("This file was saved by a newer version of the app. Please update this one.");
+  const ok = [1, 2, 3, 4].includes(data?.schema) && text(data.currency) && Array.isArray(data.entries)
     && new Set(data.entries.map(e => e.id)).size === data.entries.length
     && data.entries.every(e => text(e.id) && e.id && Number.isSafeInteger(e.n) && Number.isSafeInteger(e.cents) && e.cents >= 0
+      && [e.fromUnits, e.toUnits].every(u => u === undefined || Number.isSafeInteger(u) && u >= 0)
       && (e.opening ? e.date === "" : /^\d{4}-\d\d-\d\d$/.test(e.date)) && /^(\d\d:\d\d)?$/.test(e.time)
       && [e.category, e.subcategory, e.from, e.to, e.note, e.modified].every(text) && (e.from || e.to))
     && data.deleted !== null && typeof data.deleted === "object" && Object.values(data.deleted).every(text)
     && (data.schema === 1 || (data.categories !== null && typeof data.categories === "object" && Object.entries(data.categories).every(([k, c]) =>
       k && (c?.group === "" || GROUPS.includes(c?.group)) && text(c.modified) && c.names !== null && typeof c.names === "object" && Object.values(c.names).every(text))))
-    && (data.schema < 3 || (data.investments !== null && typeof data.investments === "object" && Object.entries(data.investments).every(([k, r]) => k && r !== null && typeof r === "object" && text(r.modified))));
+    && (data.schema < 3 || (data.investments !== null && typeof data.investments === "object" && Object.entries(data.investments).every(([k, r]) => k && r !== null && typeof r === "object" && text(r.modified))))
+    && (data.schema < 4 || [data.accounts, data.currencies].every(x => x !== null && typeof x === "object")
+      && Object.values(data.accounts).every(a => text(a?.currency) && text(a.modified))
+      && Object.entries(data.currencies).every(([k, c]) => k && text(c?.name) && text(c.modified) && Number.isInteger(c.decimals) && c.decimals >= 0 && c.decimals <= 8
+        && c.rates !== null && typeof c.rates === "object" && Object.entries(c.rates).every(([d, r]) => /^\d{4}-\d\d-\d\d$/.test(d) && text(r) && /^\d+(\.\d+)?$/.test(r) && Number(r) > 0)));
   if (!ok) throw new Error("The backup opened, but its contents are not valid.");
 }

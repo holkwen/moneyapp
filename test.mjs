@@ -52,7 +52,7 @@ assert.deepEqual([core.choices([], categories, "income"), core.choices([], categ
 const named = { ...sample, schema: 2, categories }, renamed = { ...named, categories: { ...categories, "Wages": cat("income", { "": "Pay" }, { modified: "2026-12-19T10:00:02.000Z" }) } };
 core.checkData(named);
 assert.throws(() => core.checkData({ ...named, categories: { x: cat("nonsense") } }), /not valid/);
-assert.throws(() => core.checkData({ ...named, schema: 4 }), /newer version/);
+assert.throws(() => core.checkData({ ...named, schema: 5 }), /newer version/);
 { // holdings from broker records
   const line = (type, when, more) => ({ source: "x", broker: "Broker", type, when, isin: "US0378331005", name: "Apple", shares: "0", cash: "0", text: "", original: {}, modified: "", ...more });
   const own = (type, date, more) => ({ source: "own", broker: "Broker", type, date, isin: "US0378331005", name: "Apple", shares: "0", amount: "0", tax: "0", plan: false, known: "2026-12-10T10:00:00", entered: date, modified: "", ...more });
@@ -92,6 +92,39 @@ assert.deepEqual(core.merge(sample, named).categories, categories, "a device wit
 assert.equal(core.merge(sample, sample).schema, 1);
 assert.deepEqual([core.differences(named, sample), core.differences(sample, named), core.differences(renamed, named)], [6, 0, 1]);
 assert.deepEqual(core.replacement(named, sample).categories, categories, "importing again keeps the categories");
+
+{ // accounts in other currencies
+  const day = "2026-12-01", at = s => `2026-12-19T10:00:0${s}.000Z`;
+  for (const [text, decimals, units] of [["0,00012345", 8, 12345], ["1.234", 8, 123400000], ["1.234,5", 8, 123450000000], ["1.234.567", 8, 123456700000000], ["0.123456789", 8, null], ["100000000", 8, null], ["12,5", 2, 1250], ["x", 8, null]])
+    assert.equal(core.parseUnits(text, decimals), units, `${text} with ${decimals} decimals`);
+  for (const [text, known, point, rate] of [["1,085", undefined, ",", 1.085], ["1.085", undefined, ",", 1085], ["1.085", 1.1, ",", 1.085], ["88.000", 90000, ".", 88000], ["88.000,5", undefined, ".", 88000.5], ["88000", undefined, ",", 88000], ["0", 1, ",", null], ["0,000", 1, ",", null], ["-1", 1, ",", null], ["abc", 1, ",", null]])
+    assert.equal(core.parseRate(text, known, point), rate, `rate ${text}`);
+  assert.deepEqual([0.0061, 1e-9, 88000.5, 1 / 3].map(core.rateText), ["0.0061", "0.000000001", "88000.5", "0.3333333333"]);
+  let currencies = core.noteRate({}, "USD", "2026-12-01", 0.9);
+  currencies = core.noteRate(currencies, "USD", "2026-12-10", 0.95); currencies = core.noteRate(currencies, "BTC", day, 80000); currencies = core.noteRate(currencies, "XAU", day, 3500, "Gold");
+  assert.equal(core.noteRate(currencies, "USD", "2026-12-12", 0.95), currencies, "a rate that already applies is not stored again");
+  assert.deepEqual([currencies.USD.decimals, currencies.BTC.decimals, currencies.BTC.name, currencies.XAU.name], [2, 8, "Bitcoin", "Gold"]);
+  const accounts = { Dollars: { currency: "USD", modified: at(1) }, Coins: { currency: "BTC", modified: at(1) } }, money = { accounts, currencies };
+  assert.deepEqual(["2026-11-01", "2026-12-05", undefined].map(d => core.rateOf("USD", money, d).rate), [0.9, 0.9, 0.95]);
+  const list = [{ ...entry(1, 100000, "", "", "Cash"), date: "", opening: true }, { ...entry(2, 9000, "Move", "Cash", "Dollars"), toUnits: 10000 },
+    { ...entry(3, 1800, "Meals", "Dollars", ""), fromUnits: 2000 }, { ...entry(4, 4500, "Move", "Dollars", "Coins"), fromUnits: 5000, toUnits: 56250 }];
+  assert.deepEqual([...core.balances(list, money)], [["Cash", 91000], ["Dollars", 3000], ["Coins", 56250]], "each in its own currency");
+  assert.deepEqual([...core.worth(list, money)], [["Cash", 91000], ["Dollars", 2850], ["Coins", 4500]], "at the newest rates");
+  assert.deepEqual(core.totals(list, "2026-12"), { income: 0, expense: 1800, investment: 0 }, "a past expense keeps its rate");
+  const opening = core.openingFor(list, "Coins", 100000000, money), fixed = [...list, { id: "o", n: 9, modified: "", ...opening }];
+  assert.deepEqual([core.balances(fixed, money).get("Coins"), opening.toUnits, opening.cents], [100000000, 99943750, 7995500]);
+  const below = core.openingFor(fixed, "Coins", -5, money); assert.ok(below.fromUnits && !("toUnits" in below));
+  const full = core.bundle("EUR", list, {}, {}, {}, accounts, currencies); assert.equal(full.schema, 4); core.checkData(full);
+  for (const bad of [{ accounts: undefined }, { currencies: { USD: { ...currencies.USD, rates: { [day]: "0" } } } }, { currencies: { USD: { ...currencies.USD, decimals: 9 } } }, { accounts: { x: {} } }, { entries: [{ ...list[1], toUnits: 1.5 }] }])
+    assert.throws(() => core.checkData({ ...full, ...bad }), /not valid/, JSON.stringify(bad).slice(0, 60));
+  // two devices enter rates
+  const a = { ...full, currencies: core.noteRate(currencies, "USD", "2026-12-15", 0.96) }, b = { ...full, currencies: core.noteRate(currencies, "USD", "2026-12-16", 0.97) };
+  assert.deepEqual(core.merge(a, b), core.merge(b, a)); assert.deepEqual(Object.keys(core.merge(a, b).currencies.USD.rates).length, 4, "both rates kept");
+  assert.equal(core.differences(core.merge(a, b), core.merge(b, a)), 0); assert.equal(core.differences(a, full), 1); assert.equal(core.differences({ ...full, entries: [{ ...list[1], toUnits: 1 }] }, full), 1);
+  assert.deepEqual(core.merge(sample, full).accounts, accounts, "a device without them gets them");
+  const again = core.replacement(full, sample); core.checkData(again); assert.equal(core.currencyOf("Dollars", again), "", "an import in one currency starts over");
+  assert.deepEqual([...core.balances([{ ...entry(5, 9000, "x", "", "Dollars") }], money)], [["Dollars", 10000]], "an amount without units is converted");
+}
 
 const key = await core.deriveKey("correct horse battery");
 const text = await core.encryptBackup(sample, key);

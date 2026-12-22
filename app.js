@@ -7,9 +7,9 @@ const { t, f: tf } = i18n;
 
 let entries = [];
 // changes: entries changed since the last backup. tested: a backup made with this password was opened again.
-let meta = { currency: "EUR", changes: 0, lastBackup: null, key: null, tested: false, deleted: {}, file: null, remote: null, categories: {}, investments: {}, language: "", uiLanguage: "" };
+let meta = { currency: "EUR", changes: 0, lastBackup: null, key: null, tested: false, deleted: {}, file: null, remote: null, categories: {}, investments: {}, accounts: {}, currencies: {}, language: "", uiLanguage: "" };
 const FILE = "money.moneyapp"; // the same name everywhere; devices merge into it
-let view = "add", form, search = "", limit = 100, opened = null, correcting = null; // the account whose balance is being corrected
+let view = "add", form, search = "", limit = 100, opened = null, correcting = null, rating = null; // the account whose balance is being corrected, the currency whose rate is being changed
 
 const $ = id => document.getElementById(id);
 const pad = n => String(n).padStart(2, "0");
@@ -43,7 +43,7 @@ const guard = f => async (...args) => {
 
 // ---- data changes ----
 
-const data = () => core.bundle(meta.currency, entries, meta.deleted, meta.categories, meta.investments);
+const data = () => core.bundle(meta.currency, entries, meta.deleted, meta.categories, meta.investments, meta.accounts, meta.currencies);
 
 /** The names shown for categories, worked out again only when something changed. */
 let shown = {};
@@ -65,10 +65,11 @@ const refresh = async () => {
 };
 const serial = f => { const run = queue.then(() => locked("money-data", async () => { await refresh(); return f(); })); queue = run.catch(() => {}); return run; };
 
-const put = entry => serial(async () => {
+/** Saves an entry, and together with it what `also` changes in the settings. */
+const put = (entry, also = () => ({})) => serial(async () => {
   const { [entry.id]: deletedAt = "", ...deleted } = meta.deleted, before = entry.modified ?? "";
   entry = { ...entry, modified: core.stamp(deletedAt > before ? deletedAt : before) };
-  const next = { ...meta, changes: meta.changes + 1, deleted };
+  const next = { ...meta, changes: meta.changes + 1, deleted, ...also(meta) };
   await store.save({ put: entry, meta: next });
   meta = next;
   entries = [...entries.filter(e => e.id !== entry.id), entry];
@@ -84,7 +85,7 @@ const remove = entry => serial(async () => {
   changed();
 });
 async function setAll(d, change, keepForm = false) {
-  const next = { ...meta, currency: d.currency, deleted: d.deleted, categories: d.categories ?? {}, investments: d.investments ?? {}, ...change };
+  const next = { ...meta, currency: d.currency, deleted: d.deleted, categories: d.categories ?? {}, investments: d.investments ?? {}, accounts: d.accounts ?? {}, currencies: d.currencies ?? {}, ...change };
   await store.replaceAll(d.entries, next);
   [entries, meta, form] = [d.entries, next, keepForm ? form : null];
 }
@@ -100,7 +101,105 @@ const nextNumber = () => entries.reduce((max, e) => Math.max(max, e.n), 0) + 1;
 const TYPES = ["expense", "income", "transfer"];
 const typeOf = e => (e.from && e.to ? "transfer" : e.from ? "expense" : "income");
 const ofType = type => entries.filter(e => !e.opening && typeOf(e) === type);
-const accounts = () => [...core.balances(entries).keys()].sort((a, b) => a.localeCompare(b));
+const accounts = () => [...core.balances(entries, meta).keys()].sort((a, b) => a.localeCompare(b));
+
+// ---- several currencies ----
+// An empty code stands for the main currency. Amounts are whole units, such as cents or satoshis.
+
+const codeOf = account => core.currencyOf(account, meta);
+const national = code => core.CURRENCIES.includes(code || meta.currency);
+const scale = code => 10 ** core.decimalsOf(code, meta);
+const valueOf = (code, date) => (code ? core.rateOf(code, meta, date)?.rate : 1);
+const decimalPoint = () => (1.5).toLocaleString()[1];
+
+function moneyIn(units, code) {
+  if (!code) return money(units);
+  if (national(code)) return money(units, code);
+  return `${(units / scale(code)).toLocaleString(undefined, { maximumFractionDigits: core.decimalsOf(code, meta) })} ${code}`;
+}
+
+/** An amount as it is put into an input. */
+function amountText(units, code) {
+  const decimals = core.decimalsOf(code, meta), text = (units / 10 ** decimals).toFixed(decimals);
+  return decimals > 2 ? text.replace(/\.?0+$/, "") : text;
+}
+
+const rateShown = rate => core.rateText(Number(rate.toPrecision(8))).replace(".", decimalPoint());
+
+// A rate says how many b one a is worth. People know "1 BTC = 88000 EUR", not the reverse, so it is shown from the more valuable side.
+// state: flip = shown the other way round, rate = the typed text, last = "rate" once the user typed one.
+const flipped = (state, a, b, known) => state.flip ?? (known ? known < 1 : a ? national(a) : !national(b));
+function typedRate(state, a, b, known) {
+  const flip = flipped(state, a, b, known), rate = core.parseRate(state.rate ?? "", known ? (flip ? 1 / known : known) : undefined, decimalPoint());
+  return rate && (flip ? 1 / rate : rate);
+}
+
+/** The field for a rate. Its `suggest` shows a rate that was not typed. */
+function rateField(state, a, b, known, changed) {
+  const input = h("input", {
+    id: "f-rate", inputMode: "decimal", autocomplete: "off", "aria-label": t("Exchange rate"), value: state.last === "rate" ? state.rate : "",
+    oninput: e => { state.flip = flipped(state, a, b, known()); state.rate = e.target.value; state.last = state.rate.trim() ? "rate" : null; changed(); },
+    onblur: () => { if (state.last !== "rate") changed(); }, // until then an emptied field stays empty
+  });
+  const base = h("button", {
+    type: "button", id: "f-swap", title: t("Swap direction"),
+    onclick: () => {
+      const rate = state.last === "rate" && typedRate(state, a, b, known());
+      state.flip = !flipped(state, a, b, known());
+      if (rate) input.value = state.rate = rateShown(state.flip ? 1 / rate : rate);
+      label();
+      changed();
+    },
+  }), other = h("span");
+  const label = () => {
+    const sides = [a || meta.currency, b || meta.currency];
+    if (flipped(state, a, b, known())) sides.reverse();
+    base.textContent = `1 ${sides[0]} =`;
+    other.textContent = sides[1];
+  };
+  label();
+  const field = h("div", { class: "field" }, h("span", {}, t("Exchange rate")), h("div", { class: "rate" }, base, input, other));
+  field.suggest = rate => { label(); if (state.last !== "rate" && document.activeElement !== input) input.value = rate ? rateShown(flipped(state, a, b, known()) ? 1 / rate : rate) : ""; };
+  return field;
+}
+
+/** The currencies on both sides of an entry; the same one twice if only one account is involved. */
+const pairOf = f => (f.type === "transfer" ? [f.from, f.to] : f.type === "income" ? [f.to, f.to] : [f.from, f.from]).map(codeOf);
+
+/** Works out an entry form: what leaves, what arrives, the value in the main currency, and the rates to remember. */
+function deal(f) {
+  const [a, b] = pairOf(f), same = a === b, y = same ? "" : b, sent = core.parseUnits(f.amount, core.decimalsOf(a, meta));
+  if (same && !a) return { a, b, same, foreign: false, sent, got: sent, cents: sent, rates: [] };
+  const o = f.original, before = o && String(pairOf({ ...o, type: typeOf(o) })) === String([a, b])
+    ? { sent: core.unitsOf(o, o.from ? "from" : "to", meta), got: core.unitsOf(o, o.to ? "to" : "from", meta), cents: o.cents } : null;
+  const known = (before?.sent && (same ? before.cents / 100 : before.got / scale(b)) / (before.sent / scale(a))) || valueOf(a, f.date) / valueOf(y, f.date) || null;
+  let rate = f.last === "rate" ? typedRate(f, a, y, known) : known, got = sent;
+  if (!same && f.last === "got") {
+    got = core.parseUnits(f.got, core.decimalsOf(b, meta));
+    rate = got && sent ? got / scale(b) / (sent / scale(a)) : null;
+  } else if (!same) got = sent && rate ? Math.round(sent / scale(a) * rate * scale(b)) : null;
+
+  // between two other currencies, the value comes from the national one, which moves less
+  const anchor = national(a) || !national(b) ? a : b, untouched = before && f.last !== "rate" && sent === before.sent && got === before.got;
+  const cents = untouched ? before.cents : !sent || !got || !rate ? null : same ? core.toCents(sent, a, rate, meta) : !a ? sent : !b ? got
+    : core.toCents(anchor === a ? sent : got, anchor, valueOf(anchor, f.date) ?? NaN, meta);
+  const rates = [];
+  if (f.last && !untouched && cents !== null) {
+    const code = same || !b ? a : !a ? b : anchor === a ? b : a, units = code === a ? sent : got;
+    const value = f.last === "rate" && (same || !a || !b) ? (code === a ? rate : 1 / rate) : cents / 100 / (units / scale(code));
+    if (value > 0 && Number.isFinite(value)) rates.push([code, value]);
+  }
+  return { a, b, y, same, foreign: true, sent, got, cents, rate, known, rates };
+}
+
+const withRates = (rates, date) => m => ({ currencies: rates.reduce((all, [code, rate, name]) => core.noteRate(all, code, date, rate, name), m.currencies) });
+
+/** Undoes the rates an entry brought, unless they were changed again since. */
+const withoutRates = (rates, before, after) => m => ({ currencies: rates.reduce((all, [code]) => {
+  if (before[code] === after[code] || all[code] !== after[code]) return all;
+  const { [code]: gone, ...rest } = all;
+  return before[code] ? { ...rest, [code]: { ...before[code], modified: core.stamp(gone.modified) } } : all; // an account may use a new currency by now
+}, m.currencies) });
 
 function mostCommon(list) {
   const counts = new Map();
@@ -125,7 +224,9 @@ function newForm(type = "expense") {
 }
 
 function edit(entry) {
-  form = { ...entry, type: typeOf(entry), amount: (entry.cents / 100).toFixed(2), original: entry };
+  const type = typeOf(entry), [a, b] = pairOf({ ...entry, type });
+  form = { ...entry, type, amount: amountText(core.unitsOf(entry, entry.from ? "from" : "to", meta), a), original: entry,
+    ...(a !== b && { got: amountText(core.unitsOf(entry, "to", meta), b), last: "got" }) };
   show("add");
 }
 
@@ -153,11 +254,31 @@ function addView() {
   if (!accounts().length) return welcome();
   form ??= newForm();
   const f = form, known = ofType(f.type);
-  const saveText = () => { const c = core.parseAmount(f.amount); return c ? tf("Save {0}", money(c)) : t("Save"); };
+  const pair = String(pairOf(f));
+  if (f.pair !== undefined && f.pair !== pair) Object.assign(f, { last: null, got: "", rate: "", flip: undefined });
+  f.pair = pair;
+  const start = deal(f), { a, b, y, same, foreign } = start;
+  const saveText = () => { const { sent } = deal(f); return sent ? tf("Save {0}", moneyIn(sent, a)) : t("Save"); };
   const saveButton = h("button", { class: "primary", type: "button", id: "save", onclick: guard(saveForm) }, saveText());
+  const account = x => (codeOf(x) ? `${x} (${codeOf(x)})` : x);
+  const got = foreign && !same && h("input", {
+    id: "f-got", inputMode: "decimal", autocomplete: "off", value: f.last === "got" ? f.got : "",
+    oninput: e => { f.got = e.target.value; f.last = f.got.trim() ? "got" : null; update(); }, onblur: () => { if (f.last !== "got") update(); },
+  });
+  const rate = foreign && rateField(f, a, y, () => deal(f).known, () => update()), hint = foreign && h("p", { class: "quiet", id: "f-worth" });
+  /** Shows what follows from the field that was changed, without touching that field. */
+  function update() {
+    saveButton.textContent = saveText();
+    if (!foreign) return;
+    const d = deal(f), code = a || b, day_ = core.rateOf(code, meta, f.date)?.date;
+    if (got && f.last !== "got" && document.activeElement !== got) got.value = d.got ? amountText(d.got, b) : "";
+    rate.suggest(d.rate);
+    hint.textContent = [d.cents !== null && a && (same || b) && tf("Counts as {0}.", money(d.cents)), !f.last && !f.original && day_ && tf("Your rate of {0}. Change it if it was different.", shortDay(day_))].filter(Boolean).join(" ");
+  }
   const quick = f.original || f.type === "transfer" ? [] : mostCommon(recent(f.type).map(e => e.category + "\n" + e.subcategory))
     .filter(q => !meta.categories[q]?.hidden && !meta.categories[q.split("\n")[0]]?.hidden).slice(0, 8);
 
+  update();
   return [
     h("h1", {}, f.original ? t("Edit entry") : t("New entry")),
     !f.original && updateCard(),
@@ -170,8 +291,8 @@ function addView() {
       },
     }, t(tp[0].toUpperCase() + tp.slice(1))))),
     h("input", {
-      class: "amount", id: "amount", inputMode: "decimal", placeholder: "0,00", autocomplete: "off", "aria-label": t("Amount"), value: f.amount,
-      oninput: e => { f.amount = e.target.value; saveButton.textContent = saveText(); },
+      class: "amount", id: "amount", inputMode: "decimal", placeholder: a ? `0,00 ${a}` : "0,00", autocomplete: "off", "aria-label": t("Amount"), value: f.amount,
+      oninput: e => { f.amount = e.target.value; update(); },
     }),
     quick.length > 0 && h("div", { class: "chips" }, quick.map(q => {
       const [category, subcategory] = q.split("\n");
@@ -188,9 +309,10 @@ function addView() {
     h("div", { class: "card" },
       choice(t("Category"), "category", core.choices(known, meta.categories, f.type), true, names().category),
       choice(t("Subcategory"), "subcategory", core.choices(known, meta.categories, f.type, f.category), true, x => names().subcategory(f.category, x)),
-      f.type !== "income" && choice(f.type === "transfer" ? t("From") : t("Account"), "from", accounts(), false),
-      f.type !== "expense" && choice(f.type === "transfer" ? t("To") : t("Account"), "to", accounts(), false),
-      h("label", {}, h("span", {}, t("Date")), h("input", { type: "date", id: "f-date", value: f.date, oninput: e => { f.date = e.target.value; } })),
+      f.type !== "income" && choice(f.type === "transfer" ? t("From") : t("Account"), "from", accounts(), false, account),
+      f.type !== "expense" && choice(f.type === "transfer" ? t("To") : t("Account"), "to", accounts(), false, account),
+      got && h("label", {}, h("span", {}, tf("Received, {0}", b || meta.currency)), got), rate, hint,
+      h("label", {}, h("span", {}, t("Date")), h("input", { type: "date", id: "f-date", value: f.date, oninput: e => { f.date = e.target.value; update(); } })),
       h("label", {}, h("span", {}, t("Note")), h("input", { value: f.note, id: "f-note", autocomplete: "off", oninput: e => { f.note = e.target.value; } }))),
     saveButton,
     f.original && h("button", { class: "wide", onclick: () => { form = null; show("history"); } }, t("Cancel")),
@@ -207,23 +329,32 @@ function addView() {
 }
 
 async function saveForm() {
-  const f = form, cents = core.parseAmount(f.amount), clean = x => x.trim();
-  const problem = !cents ? t("Enter an amount, such as 12,50") : !clean(f.category) ? t("Choose a category")
+  const f = form, d = deal(f), clean = x => x.trim(), whole = Number.isSafeInteger;
+  const problem = !d.sent ? t("Enter an amount, such as 12,50") : !clean(f.category) ? t("Choose a category")
     : f.type !== "income" && !f.from || f.type !== "expense" && !f.to ? t("Choose an account")
-    : f.type === "transfer" && f.from === f.to ? t("Choose two different accounts") : !/^\d{4}-\d\d-\d\d$/.test(f.date) ? t("Choose a date") : null;
+    : f.type === "transfer" && f.from === f.to ? t("Choose two different accounts") : !/^\d{4}-\d\d-\d\d$/.test(f.date) ? t("Choose a date")
+    : !d.got && (f.last === "got" || d.rate) ? t("Enter the amount received") : d.cents === null || Number.isNaN(d.cents) ? t("Enter the exchange rate")
+    : !whole(d.cents) || !whole(d.got) ? t("Enter an amount, such as 12,50") : null;
   if (problem) { toast(problem); return; }
   const now = new Date(), old = f.original, category = names().categoryKey(clean(f.category)); // a typed name may already exist
   const entry = {
     id: old?.id ?? crypto.randomUUID(), n: old?.n ?? nextNumber(), date: f.date,
     time: old ? old.time : f.date === today(now) ? `${pad(now.getHours())}:${pad(now.getMinutes())}` : "",
-    cents, category, subcategory: names().subcategoryKey(category, clean(f.subcategory)),
+    cents: d.cents, category, subcategory: names().subcategoryKey(category, clean(f.subcategory)),
     from: f.type === "income" ? "" : f.from, to: f.type === "expense" ? "" : f.to, note: clean(f.note), modified: old?.modified ?? "",
+    ...(d.a && f.type !== "income" && { fromUnits: d.sent }), ...(d.b && f.type !== "expense" && { toUnits: d.got }),
   };
+  const before = meta.currencies;
   $("save").disabled = true; // a double tap must not save twice
-  try { await put(entry); } catch (e) { $("save").disabled = false; throw e; }
+  try { await put(entry, withRates(d.rates, f.date)); } catch (e) { $("save").disabled = false; throw e; }
+  const after = meta.currencies;
   form = null;
   if (old) show("history"); else render();
-  toast(tf("Saved {0}", money(cents)), t("Undo"), guard(async () => { await (old ? put({ ...old, modified: entries.find(e => e.id === old.id).modified }) : remove(entry)); render(); }));
+  toast(tf("Saved {0}", moneyIn(d.sent, d.a)), t("Undo"), guard(async () => {
+    await (old ? put({ ...old, modified: entries.find(e => e.id === old.id).modified }) : remove(entry));
+    if (after !== before) await serial(() => setMeta(withoutRates(d.rates, before, after)(meta)));
+    render();
+  }));
 }
 
 function backupReminder() {
@@ -238,10 +369,19 @@ function backupReminder() {
 function historyView() {
   const list = h("div");
   const label = names(), category = e => label.category(e.category), subcategory = e => label.subcategory(e.category, e.subcategory);
+  const sides = e => [e.from && [core.unitsOf(e, "from", meta), codeOf(e.from)], e.to && [core.unitsOf(e, "to", meta), codeOf(e.to)]].filter(Boolean);
+  const amounts = e => [[e.cents, ""], ...sides(e).filter(s => s[1])].flatMap(([units, code]) => { const s = amountText(units, code); return [s, s.replace(".", ","), code]; });
+  /** The amount in the account's currency, with the value in the main one below it. */
+  const value = (e, sign) => {
+    const [first, second] = sides(e), foreign = first[1] || second?.[1];
+    if (!foreign) return [sign + money(e.cents)];
+    const changed = second && second[1] !== first[1];
+    return [sign + moneyIn(...first), h("small", {}, changed ? `→ ${moneyIn(...second)}` : money(e.cents))];
+  };
   const fill = () => {
     const words = search.toLocaleLowerCase().split(/\s+/).filter(Boolean);
     const found = entries.filter(e => !e.opening && words.every(w =>
-      [category(e), subcategory(e), e.category, e.subcategory, e.from, e.to, e.note, e.date, (e.cents / 100).toFixed(2), (e.cents / 100).toFixed(2).replace(".", ",")].some(x => x.toLocaleLowerCase().includes(w))))
+      [category(e), subcategory(e), e.category, e.subcategory, e.from, e.to, e.note, e.date, ...amounts(e)].some(x => x.toLocaleLowerCase().includes(w))))
       .sort(core.newestFirst);
     const cards = new Map();
     for (const e of found.slice(0, limit)) {
@@ -249,7 +389,7 @@ function historyView() {
       const out = e.from && !e.to, transfer = e.from && e.to;
       cards.get(e.date).append(h("button", { class: "row", onclick: () => edit(e) },
         h("span", {}, subcategory(e) || category(e), h("small", {}, [category(e), transfer ? `${e.from} → ${e.to}` : e.from || e.to, e.note].filter(Boolean).join(" · "))),
-        h("span", { class: "num" + (out || transfer ? "" : " good") }, (out ? "−" : transfer ? "" : "+") + money(e.cents))));
+        h("span", { class: "num right" + (out || transfer ? "" : " good") }, ...value(e, out ? "−" : transfer ? "" : "+"))));
     }
     list.replaceChildren(h("p", { class: "quiet" }, tf("{0} entries", found.length.toLocaleString())), ...cards.values(),
       found.length > limit ? h("button", { class: "wide", onclick: () => { limit += 200; fill(); } }, t("Show more")) : "");
@@ -324,27 +464,62 @@ function reportsView() {
 // ---- accounts ----
 
 function accountsView() {
-  const all = [...core.balances(entries)].sort((a, b) => b[1] - a[1]);
+  const values = core.worth(entries, meta), all = [...core.balances(entries, meta)].sort((a, b) => values.get(b[0]) - values.get(a[0]));
+  const used = [...new Set(all.map(([n]) => codeOf(n)).filter(Boolean))].sort();
   const month = today().slice(0, 7), tot = core.totals(entries, month, meta.categories);
   const row = (name, cents, strong) => h("div", { class: "row" }, h(strong ? "b" : "span", {}, name), h(strong ? "b" : "span", { class: "num" + (cents < 0 ? " bad" : "") }, money(cents)));
   if (!all.length) return welcome();
   if (correcting && all.some(([n]) => n === correcting)) return correctView(correcting, all.find(([n]) => n === correcting)[1]);
   const name = h("input", { placeholder: t("Name"), "aria-label": t("Account name"), id: "account-name" });
+  if (rating && used.includes(rating)) return rateView(rating);
   const start = h("input", { placeholder: "0,00", inputMode: "decimal", id: "account-start" });
+  const known = [...new Set([...core.CURRENCIES, ...Object.keys(core.COINS), ...Object.keys(meta.currencies)])].filter(c => c !== meta.currency);
+  const own = h("input", { id: "account-code", placeholder: t("Such as XMR"), autocapitalize: "characters", autocomplete: "off", maxLength: 10, oninput: () => ask() });
+  const ownName = h("input", { id: "account-code-name", autocomplete: "off" });
+  const ownRows = [h("label", {}, h("span", {}, t("Short code")), own), h("label", {}, h("span", {}, t("Full name")), ownName)];
+  const currency = h("select", { id: "account-currency", onchange: () => ask() },
+    [["", meta.currency], ...known.map(c => [c, c])].map(([c, shown]) => h("option", { value: c }, currencyName(shown))), h("option", { value: "\n" }, t("Other currency…")));
+  const newCode = () => { const c = currency.value === "\n" ? own.value.trim().toUpperCase() : currency.value; return c === meta.currency ? "" : c; };
+  const rateRow = h("div");
+  let state = {}, asked = "";
+  function ask() {
+    const code = newCode();
+    for (const row of ownRows) row.hidden = currency.value !== "\n";
+    if (code === asked) return;
+    [asked, state] = [code, {}];
+    const latest = () => valueOf(code) ?? null, field = code && rateField(state, code, "", latest, () => field.suggest(latest()));
+    if (field) field.suggest(latest());
+    rateRow.replaceChildren(field || "");
+  }
+  ask();
   return [
     h("h1", {}, t("Accounts")),
     h("div", { class: "card" }, all.map(([n, c]) => h("button", { class: "row", onclick: () => { correcting = n; render(); $("view").scrollTop = 0; } },
-      h("span", {}, n), h("span", { class: "num" + (c < 0 ? " bad" : "") }, money(c)), h("span", { class: "quiet", "aria-hidden": "true" }, "›"))), row(t("Total"), all.reduce((s, x) => s + x[1], 0), true)),
+      h("span", {}, n), h("span", { class: "num right" + (c < 0 ? " bad" : "") }, moneyIn(c, codeOf(n)), codeOf(n) && h("small", {}, money(values.get(n)))), h("span", { class: "quiet", "aria-hidden": "true" }, "›"))),
+      row(t("Total"), [...values.values()].reduce((s, x) => s + x, 0), true)),
+    used.length > 0 && h("div", { class: "card" }, h("h2", {}, t("Exchange rates")), used.map(code => {
+      const r = core.rateOf(code, meta), flip = r && r.rate < 1;
+      return h("button", { class: "row", onclick: () => { rating = code; render(); $("view").scrollTop = 0; } }, h("span", {}, currencyName(code), r && h("small", {}, shortDay(r.date))),
+        h("span", { class: "num" }, r ? `1 ${flip ? meta.currency : code} = ${(flip ? 1 / r.rate : r.rate).toLocaleString(undefined, { maximumSignificantDigits: 8 })} ${flip ? code : meta.currency}` : "–"), h("span", { class: "quiet", "aria-hidden": "true" }, "›"));
+    }), h("p", { class: "quiet" }, t("Only you enter rates. The newest one values your balances; past entries keep the rate they were made with."))),
     wealthCard(),
     h("div", { class: "card" }, h("h2", {}, t("This month")), row(t("Income"), tot.income), row(t("Expenses, refunds deducted"), tot.expense), row(t("Invested"), tot.investment)),
     h("div", { class: "card" }, h("h2", {}, t("Add an account")),
-      h("label", {}, h("span", {}, t("Name")), name), h("label", {}, h("span", {}, t("Balance now")), start),
+      h("label", {}, h("span", {}, t("Name")), name), h("label", {}, h("span", {}, t("Currency")), currency), ownRows, h("label", {}, h("span", {}, t("Balance now")), start), rateRow,
       h("button", {
         class: "wide", onclick: guard(async () => {
-          const account = name.value.trim(), cents = start.value.trim() ? core.parseAmount(start.value) : 0;
+          const account = name.value.trim(), code = newCode();
+          const units = start.value.trim() ? core.parseUnits(start.value, core.decimalsOf(code, meta)) : 0;
           if (!account || accounts().includes(account)) return toast(account ? t("That account already exists") : t("Enter a name"));
-          if (cents === null) return toast(t("Enter the balance as a number, such as 12,50"));
-          await put({ id: crypto.randomUUID(), n: nextNumber(), opening: true, date: "", time: "", cents, category: "", subcategory: "", from: "", to: account, note: "" });
+          if (currency.value === "\n" && !/^[A-Z0-9]{2,10}$/.test(own.value.trim().toUpperCase())) return toast(t("Enter a short code with 2 to 10 letters or digits"));
+          if (units === null) return toast(t("Enter the balance as a number, such as 12,50"));
+          const rate = !code ? 1 : state.last === "rate" ? typedRate(state, code, "", valueOf(code) ?? null) : valueOf(code);
+          if (!rate) return toast(t("Enter the exchange rate"));
+          const cents = code ? core.toCents(units, code, rate, meta) : units;
+          if (!Number.isSafeInteger(cents)) return toast(t("Enter the balance as a number, such as 12,50"));
+          const entry = { id: crypto.randomUUID(), n: nextNumber(), opening: true, date: "", time: "", cents, category: "", subcategory: "", from: "", to: account, note: "", ...(code && { toUnits: units }) };
+          await put(entry, m => ({ ...withRates(code ? [[code, rate, ownName.value.trim() || undefined]] : [], today())(m),
+            ...((code || m.accounts[account]) && { accounts: { ...m.accounts, [account]: { currency: code, modified: core.stamp(m.accounts[account]?.modified) } } }) }));
           form = null;
           render();
         }),
@@ -352,22 +527,43 @@ function accountsView() {
   ];
 }
 
+/** The rate of a currency as it is today. */
+function rateView(code) {
+  const close = () => { rating = null; render(); }, state = {}, latest = () => valueOf(code) ?? null;
+  const field = rateField(state, code, "", latest, () => field.suggest(latest())), last = core.rateOf(code, meta);
+  field.suggest(latest());
+  return [h("h1", {}, currencyName(code)),
+    h("div", { class: "card" }, field, last && h("p", { class: "quiet" }, tf("Your rate of {0}. Change it if it was different.", shortDay(last.date)))),
+    h("button", {
+      class: "primary", id: "save-rate", onclick: guard(async () => {
+        const rate = state.last === "rate" ? typedRate(state, code, "", latest()) : null;
+        if (!rate) return state.last ? toast(t("Enter the exchange rate")) : close();
+        // a rate of a later day would hide the new one
+        const date = last && last.date > today() ? last.date : today();
+        await serial(async () => { await setMeta({ ...withRates([[code, rate]], date)(meta), changes: meta.changes + 1 }); changed(); });
+        close();
+      }),
+    }, t("Save")),
+    h("button", { class: "wide", onclick: close }, t("Cancel"))];
+}
+
 function correctView(account, balance) {
+  const code = codeOf(account), decimals = core.decimalsOf(code, meta);
   const close = () => { correcting = null; render(); };
   const amount = h("input", { class: "amount", id: "real-balance", inputMode: "decimal", placeholder: "0,00", autocomplete: "off", "aria-label": t("Real balance"), oninput: () => preview() });
   // the number keypad of the iPhone has no minus sign
   const below = h("input", { type: "checkbox", id: "below-zero", checked: balance < 0, onchange: () => preview() });
   const result = h("p", { class: "quiet", id: "correction" });
   const target = () => {
-    const text = amount.value.trim(), minus = /^[-−]/.test(text), cents = core.parseAmount(text.replace(/^[-−]/, ""));
+    const text = amount.value.trim(), minus = /^[-−]/.test(text), cents = core.parseUnits(text.replace(/^[-−]/, ""), decimals);
     return cents === null ? null : cents && (minus || below.checked) ? -cents : cents;
   };
   function preview() {
     const val = target();
-    result.textContent = val === null ? "" : val === balance ? t("The balance is already right.") : tf("Will be corrected by {0}{1}", val > balance ? "+" : "−", money(Math.abs(val - balance)));
+    result.textContent = val === null ? "" : val === balance ? t("The balance is already right.") : tf("Will be corrected by {0}{1}", val > balance ? "+" : "−", moneyIn(Math.abs(val - balance), code));
   }
   return [h("h1", {}, t("Correct balance")),
-    h("div", { class: "card" }, h("div", { class: "row" }, h("span", {}, account), h("span", { class: "num" + (balance < 0 ? " bad" : "") }, money(balance))),
+    h("div", { class: "card" }, h("div", { class: "row" }, h("span", {}, account), h("span", { class: "num" + (balance < 0 ? " bad" : "") }, moneyIn(balance, code))),
       h("p", { class: "quiet" }, t("First enter any missing transactions. Then type the real balance, for example from your bank. The difference goes into the account's opening balance, so it does not count as income or an expense. Earlier balances change by the same amount."))),
     amount,
     h("div", { class: "card" }, h("label", {}, h("span", {}, t("Below zero")), below)),
@@ -376,15 +572,15 @@ function correctView(account, balance) {
       class: "primary", onclick: guard(async ev => {
         const val = target();
         if (val === null) return toast(t("Enter the balance as a number, such as 12,50"));
-        const now = core.balances(entries).get(account) ?? 0; // a sync may have changed it since this page was drawn
+        const now = core.balances(entries, meta).get(account) ?? 0; // a sync may have changed it since this page was drawn
         if (now !== balance) { render(); return toast(t("The balance has just changed. Please check it again.")); }
         if (val === now) return close();
         ev.target.disabled = true;
         const old = entries.find(e => e.opening && (e.from === account || e.to === account));
-        const entry = { id: crypto.randomUUID(), n: nextNumber(), ...core.openingFor(entries, account, val) };
+        const entry = { id: crypto.randomUUID(), n: nextNumber(), ...core.openingFor(entries, account, val, meta) };
         try { await put(entry); } catch (e) { ev.target.disabled = false; throw e; }
         close();
-        toast(tf("{0} is now {1}", account, money(val)), t("Undo"), guard(async () => {
+        toast(tf("{0} is now {1}", account, moneyIn(val, code)), t("Undo"), guard(async () => {
           const current = entries.find(e => e.id === entry.id);
           if (old) await put({ ...old, modified: current?.modified ?? "" }); else if (current) await remove(current);
           render();
@@ -421,13 +617,13 @@ function wealthCard() {
   const p = portfolio();
   if (!p) return null;
   return h("div", { class: "card" }, h("button", { class: "row", onclick: () => show("investments") },
-    h("span", {}, h("b", {}, t("Total wealth")), h("small", {}, t("With your investments"))), h("b", { class: "num" }, amountOf(invest.wealth(p, entries, core.balances(entries)).total)), h("span", { class: "quiet", "aria-hidden": "true" }, "›")));
+    h("span", {}, h("b", {}, t("Total wealth")), h("small", {}, t("With your investments"))), h("b", { class: "num" }, amountOf(invest.wealth(p, entries, core.worth(entries, meta)).total)), h("span", { class: "quiet", "aria-hidden": "true" }, "›")));
 }
 
 function investmentsView() {
   const p = portfolio(), back = h("button", { class: "wide", onclick: () => show("accounts") }, t("Back"));
   if (!p) return [h("h1", {}, t("Investments")), h("p", {}, t("There is no broker data in your file.")), back];
-  const w = invest.wealth(p, entries, core.balances(entries)), open = p.holdings.filter(x => x.open), priced = open.filter(x => x.price);
+  const w = invest.wealth(p, entries, core.worth(entries, meta)), open = p.holdings.filter(x => x.open), priced = open.filter(x => x.price);
   const worth = open.reduce((s, x) => s + x.worth, 0), gain = priced.reduce((s, x) => s + x.worth - x.cost, 0), cost = priced.reduce((s, x) => s + x.cost, 0);
   const change = (g, c) => `${g < 0 ? "▼ −" : "▲ +"}${amountOf(Math.abs(g))}${c > 0 ? ` (${(Math.abs(g) / c * 100).toLocaleString(undefined, { maximumFractionDigits: 1 })} %)` : ""}`;
   const times = priced.map(x => x.price.time).sort();
@@ -559,7 +755,7 @@ const filePicker = (label, run, cls = "wide") => {
 const importer = cls => filePicker(t("Import AndroMoney CSV"), importCsv, cls);
 const GUIDE = "https://github.com/holkwen/moneyapp/blob/main/GUIDE.md";
 const guideLink = () => h("p", { class: "quiet" }, h("a", { href: GUIDE, target: "_blank", rel: "noopener noreferrer" }, t("Getting started: a short guide")));
-const currencyName = code => { try { return `${code} – ${new Intl.DisplayNames(i18n.code(), { type: "currency" }).of(code)}`; } catch { return code; } };
+const currencyName = code => { const own = meta.currencies[code]?.name || core.COINS[code]; if (own) return own === code ? code : `${code} – ${own}`; try { return `${code} – ${new Intl.DisplayNames(i18n.code(), { type: "currency" }).of(code)}`; } catch { return code; } };
 
 function uiLanguageSelect() {
   return h("label", {}, h("span", {}, t("Language")), h("select", {
@@ -584,7 +780,8 @@ function welcome() {
     if (cents === null) return toast(t("Enter the balance as a number, such as 12,50"));
     if (!accounts().length) {
       await serial(() => setMeta({ currency: currency.value, categories: !hasCategories && starter.checked ? { ...core.STARTER } : meta.categories }));
-      await put({ id: crypto.randomUUID(), n: nextNumber(), opening: true, date: "", time: "", cents, category: "", subcategory: "", from: "", to: account, note: "" });
+      await put({ id: crypto.randomUUID(), n: nextNumber(), opening: true, date: "", time: "", cents, category: "", subcategory: "", from: "", to: account, note: "" },
+        m => (m.accounts[account] ? { accounts: { ...m.accounts, [account]: { currency: "", modified: core.stamp(m.accounts[account].modified) } } } : {})); // the name was used before
     }
     form = null;
     show("add");
@@ -826,7 +1023,7 @@ function changed() {
 }
 
 /** Whether the view can be drawn again without losing something half done. */
-const undisturbed = () => (view === "add" ? !form?.amount && !form?.original : !opened && !correcting && !trade && view !== "backup");
+const undisturbed = () => (view === "add" ? !form?.amount && !form?.original : !opened && !correcting && !rating && !trade && view !== "backup");
 
 /** Syncs without being asked, if it is set up and allowed. Never disturbs a half-typed entry. */
 async function autoSync() {
@@ -881,7 +1078,7 @@ function openedView() {
     changed();
   };
   if (meta.key?.salt === backup.salt && !meta.tested) guard(() => serial(() => setMeta({ tested: true })))();
-  const total = [...core.balances(theirs.entries).values()].reduce((a, b) => a + b, 0);
+  const total = [...core.worth(theirs.entries, theirs).values()].reduce((a, b) => a + b, 0);
   return [h("h1", {}, t("Backup is readable")), h("div", { class: "card" },
     h("p", {}, tf("Made {0}", new Date(backup.created).toLocaleString())),
     h("p", {}, tf("{0} entries, total balance {1}", theirs.entries.length.toLocaleString(), money(total, theirs.currency))),
@@ -962,7 +1159,7 @@ async function watchForUpdates() {
   workers.addEventListener("controllerchange", () => {
     if (!updating) return;
     updateReady = true;
-    if (!opened && !form?.amount && !form?.original && !correcting && !trade && view !== "history" && !document.activeElement?.matches("input")) render();
+    if (!opened && !form?.amount && !form?.original && !correcting && !rating && !trade && view !== "history" && !document.activeElement?.matches("input")) render();
   });
   const registration = await workers.register("sw.js");
   document.addEventListener("visibilitychange", () => { if (!document.hidden) registration.update().catch(() => {}); });
@@ -974,7 +1171,7 @@ const VIEWS = { add: ["Add", addView], history: ["History", historyView], report
 
 function show(name, keepOpened = false) {
   if (!keepOpened) opened = null;
-  correcting = null;
+  correcting = rating = null;
   if (name !== "trade") trade = null;
   if (name !== "add" && form?.original) form = null;
   if (name === "reports" && view !== "history") period = openCategory = null; // coming back from the entries keeps the place

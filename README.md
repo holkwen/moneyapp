@@ -62,10 +62,11 @@ Setup is described in [`sync/README.md`](sync/README.md).
 - Correcting an account's balance without counting it as income or an expense (tap the account)
 - Search, editing and undo
 - Merging of changes from several devices, keeping the latest version of each entry
+- Accounts in other currencies, cryptocurrencies or anything else you count, and transfers between them at the rate you enter
 - Import of AndroMoney CSV exports
 - A first set of common categories, and groups that decide what counts as an expense, refund or investment
 
-There is one currency per file. The interface supports 18 European languages (automatically matching your browser, switchable anytime under **Backup > Language**). The common categories are shown in the app's language, too.
+Each file has one main currency, used for reports and totals. Exchange rates are only what you type in: the app never looks them up online. The interface supports 18 European languages (automatically matching your browser, switchable anytime under **Backup > Language**). The common categories are shown in the app's language, too.
 
 ## For developers
 

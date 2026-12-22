@@ -22,7 +22,7 @@ Do not use a private window, because the browser deletes its data when you close
 |---|---|---|
 | <img src="docs/1-start.png" width="240" alt="The start page with currency, first account and its balance"> | <img src="docs/2-add.png" width="240" alt="The form for a new entry"> | <img src="docs/3-reports.png" width="240" alt="The report of one month"> |
 
-1. Choose your **currency**. There is one for all your entries, and it cannot be changed later.
+1. Choose your **main currency**. Reports and totals use it, and it cannot be changed later. Accounts in other currencies come afterwards.
 2. Name your **first account**, such as Checking or Cash, and enter the balance it has now.
 3. Leave **Add common categories** ticked for a first set to choose from, or start without any.
 
@@ -41,6 +41,20 @@ add it, tap it, and use **Correct balance** with **Below zero**.
 
 **Backup > Categories** shows what each category counts as: expense, income, refund or investment. You can change that, and hide categories
 you do not need. Under **Backup > Language**, you can switch between 18 European languages (it starts in your browser's language automatically).
+
+### Several currencies
+
+Each account can have its own currency: under **Accounts > Add an account**, choose one of the common currencies or cryptocurrencies, or **Other currency…**
+for anything else, with a short code of your own. Give the exchange rate once. An account keeps its currency.
+
+- **Transfer between currencies:** enter what you sent, then either what arrived or the rate. The other one is worked out. Tap **1 EUR =** to turn the rate round.
+- **Expense or income:** enter the amount in the account's currency. The app suggests your last rate, which you can change.
+- **Reports** are in your main currency. Each entry keeps the rate it was made with, so past months never change.
+- **Balances** show both the account's currency and its value at your newest rate. Update a rate under **Accounts > Exchange rates**.
+
+Rates are only what you type in. The app never looks them up online.
+
+Update the app on **all** your devices before you add the first account in another currency: older versions cannot open the file after that, and say so.
 
 ## 4. Save your data
 

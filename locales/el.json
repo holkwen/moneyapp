@@ -268,5 +268,19 @@
   "{0}: cash": "{0}: μετρητά",
   "{0}: savings": "{0}: αποταμίευση",
   "＋ Another security…": "＋ Άλλος τίτλος…",
-  "＋ New…": "＋ Νέο…"
+  "＋ New…": "＋ Νέο…",
+  "Exchange rate": "Ισοτιμία",
+  "Exchange rates": "Ισοτιμίες",
+  "Swap direction": "Αντιστροφή κατεύθυνσης",
+  "Counts as {0}.": "Μετρά ως {0}.",
+  "Your rate of {0}. Change it if it was different.": "Η ισοτιμία σας στις {0}. Αλλάξτε την αν ήταν διαφορετική.",
+  "Received, {0}": "Ελήφθη, {0}",
+  "Enter the amount received": "Εισαγάγετε το ποσό που ελήφθη",
+  "Enter the exchange rate": "Εισαγάγετε την ισοτιμία",
+  "Such as XMR": "Για παράδειγμα XMR",
+  "Short code": "Σύντομος κωδικός",
+  "Full name": "Πλήρες όνομα",
+  "Other currency…": "Άλλο νόμισμα…",
+  "Only you enter rates. The newest one values your balances; past entries keep the rate they were made with.": "Μόνο εσείς εισάγετε ισοτιμίες. Η πιο πρόσφατη αποτιμά τα υπόλοιπά σας· οι παλιότερες εγγραφές κρατούν την ισοτιμία με την οποία έγιναν.",
+  "Enter a short code with 2 to 10 letters or digits": "Εισαγάγετε σύντομο κωδικό με 2 έως 10 γράμματα ή ψηφία"
 }

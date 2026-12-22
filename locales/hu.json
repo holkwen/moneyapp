@@ -268,5 +268,19 @@
   "{0}: cash": "{0}: készpénz",
   "{0}: savings": "{0}: megtakarítás",
   "＋ Another security…": "＋ Másik értékpapír…",
-  "＋ New…": "＋ Új…"
+  "＋ New…": "＋ Új…",
+  "Exchange rate": "Árfolyam",
+  "Exchange rates": "Árfolyamok",
+  "Swap direction": "Irány megfordítása",
+  "Counts as {0}.": "Értéke: {0}.",
+  "Your rate of {0}. Change it if it was different.": "Az Ön árfolyama, {0}. Módosítsa, ha más volt.",
+  "Received, {0}": "Kapott összeg, {0}",
+  "Enter the amount received": "Adja meg a kapott összeget",
+  "Enter the exchange rate": "Adja meg az árfolyamot",
+  "Such as XMR": "Például XMR",
+  "Short code": "Rövid kód",
+  "Full name": "Teljes név",
+  "Other currency…": "Más pénznem…",
+  "Only you enter rates. The newest one values your balances; past entries keep the rate they were made with.": "Árfolyamot csak Ön ad meg. A legújabb határozza meg az egyenlegek értékét; a korábbi tételek megtartják azt az árfolyamot, amellyel készültek.",
+  "Enter a short code with 2 to 10 letters or digits": "Adjon meg egy 2–10 betűből vagy számjegyből álló rövid kódot"
 }

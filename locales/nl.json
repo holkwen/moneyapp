@@ -268,5 +268,19 @@
   "{0}: cash": "{0}: contant",
   "{0}: savings": "{0}: sparen",
   "＋ Another security…": "＋ Ander effect…",
-  "＋ New…": "＋ Nieuw…"
+  "＋ New…": "＋ Nieuw…",
+  "Exchange rate": "Wisselkoers",
+  "Exchange rates": "Wisselkoersen",
+  "Swap direction": "Richting omdraaien",
+  "Counts as {0}.": "Telt als {0}.",
+  "Your rate of {0}. Change it if it was different.": "Je koers van {0}. Pas hem aan als hij anders was.",
+  "Received, {0}": "Ontvangen, {0}",
+  "Enter the amount received": "Voer het ontvangen bedrag in",
+  "Enter the exchange rate": "Voer de wisselkoers in",
+  "Such as XMR": "Bijvoorbeeld XMR",
+  "Short code": "Korte code",
+  "Full name": "Volledige naam",
+  "Other currency…": "Andere valuta…",
+  "Only you enter rates. The newest one values your balances; past entries keep the rate they were made with.": "Alleen jij voert koersen in. De nieuwste bepaalt de waarde van je saldi; eerdere boekingen houden de koers waarmee ze zijn gemaakt.",
+  "Enter a short code with 2 to 10 letters or digits": "Voer een korte code van 2 tot 10 letters of cijfers in"
 }

@@ -268,5 +268,19 @@
   "{0}: cash": "{0}: kontanter",
   "{0}: savings": "{0}: sparande",
   "＋ Another security…": "＋ Ett annat värdepapper…",
-  "＋ New…": "＋ Ny…"
+  "＋ New…": "＋ Ny…",
+  "Exchange rate": "Växelkurs",
+  "Exchange rates": "Växelkurser",
+  "Swap direction": "Byt riktning",
+  "Counts as {0}.": "Räknas som {0}.",
+  "Your rate of {0}. Change it if it was different.": "Din kurs från {0}. Ändra den om den var en annan.",
+  "Received, {0}": "Mottaget, {0}",
+  "Enter the amount received": "Ange det mottagna beloppet",
+  "Enter the exchange rate": "Ange växelkursen",
+  "Such as XMR": "Till exempel XMR",
+  "Short code": "Kort kod",
+  "Full name": "Fullständigt namn",
+  "Other currency…": "Annan valuta…",
+  "Only you enter rates. The newest one values your balances; past entries keep the rate they were made with.": "Bara du anger kurser. Den senaste värderar dina saldon; tidigare poster behåller kursen de gjordes med.",
+  "Enter a short code with 2 to 10 letters or digits": "Ange en kort kod med 2 till 10 bokstäver eller siffror"
 }

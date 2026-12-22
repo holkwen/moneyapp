@@ -30,9 +30,12 @@ button.link.bad { color: var(--bad); }
 button:disabled { opacity: .45; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-label { display: grid; grid-template-columns: 108px 1fr; align-items: center; min-height: 46px; border-top: 1px solid var(--line); }
-label:first-child { border-top: 0; }
-label > span { color: var(--ink2); }
+label, .field { display: grid; grid-template-columns: 108px 1fr; align-items: center; min-height: 46px; border-top: 1px solid var(--line); }
+label:first-child, .field:first-child { border-top: 0; }
+label[hidden] { display: none; }
+label > span, .field > span, .rate > span { color: var(--ink2); }
+.rate { display: flex; align-items: center; gap: 8px; }
+.rate button { flex: none; min-height: 36px; padding: 4px 10px; font-size: 14px; }
 input, select { width: 100%; min-width: 0; min-height: 44px; border: 0; background: transparent; padding: 0 4px; }
 select { background: var(--card); }
 input[type=checkbox] { width: 24px; min-height: 24px; justify-self: end; accent-color: var(--accent); }

@@ -268,5 +268,19 @@
   "{0}: cash": "{0}: efectivo",
   "{0}: savings": "{0}: ahorro",
   "＋ Another security…": "＋ Otro valor…",
-  "＋ New…": "＋ Nuevo…"
+  "＋ New…": "＋ Nuevo…",
+  "Exchange rate": "Tipo de cambio",
+  "Exchange rates": "Tipos de cambio",
+  "Swap direction": "Invertir el sentido",
+  "Counts as {0}.": "Cuenta como {0}.",
+  "Your rate of {0}. Change it if it was different.": "Tu tipo del {0}. Cámbialo si era distinto.",
+  "Received, {0}": "Recibido, {0}",
+  "Enter the amount received": "Introduce el importe recibido",
+  "Enter the exchange rate": "Introduce el tipo de cambio",
+  "Such as XMR": "Por ejemplo, XMR",
+  "Short code": "Código corto",
+  "Full name": "Nombre completo",
+  "Other currency…": "Otra moneda…",
+  "Only you enter rates. The newest one values your balances; past entries keep the rate they were made with.": "Solo tú introduces los tipos. El más reciente valora tus saldos; los movimientos pasados conservan el tipo con el que se hicieron.",
+  "Enter a short code with 2 to 10 letters or digits": "Introduce un código corto de 2 a 10 letras o cifras"
 }
