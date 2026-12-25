@@ -41,6 +41,7 @@ add it, tap it, and use **Correct balance** with **Below zero**.
 
 **Backup > Categories** shows what each category counts as: expense, income, refund or investment. You can change that, and hide categories
 you do not need. Under **Backup > Language**, you can switch between 18 European languages (it starts in your browser's language automatically).
+**Start page**, just below, is the page the app opens with: **Add**, **History**, **Reports** or **Accounts**. Each device has its own.
 
 ### Recurring payments
 
@@ -93,7 +94,7 @@ as described in [`sync/README.md`](sync/README.md).
 If that reports another password, because a different device saved in the meantime, delete `money.moneyapp` in Google Drive and tap it again. Every other device then has to open the new
 file once with **Check or merge a file**.
 
-**How do I get updates?** The app loads them by itself and shows "A new version of the app is ready". Your entries stay.
+**How do I get updates?** The app loads them by itself and shows "A new version of the app is ready" above the tabs, on every page. Tap it to update. Your entries stay.
 
 **Can I import data?** Only from a Money file or an AndroMoney CSV export. After an AndroMoney import, choose under **Backup > Categories**
 which categories are refunds and investments, because the export does not say so. The app does not connect to banks.

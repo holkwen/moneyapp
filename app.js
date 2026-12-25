@@ -8,7 +8,7 @@ const { t, f: tf } = i18n;
 
 let entries = [];
 // changes: entries changed since the last backup. tested: a backup made with this password was opened again.
-let meta = { currency: "EUR", changes: 0, lastBackup: null, key: null, tested: false, deleted: {}, file: null, remote: null, categories: {}, investments: {}, accounts: {}, currencies: {}, recurring: {}, language: "", uiLanguage: "" };
+let meta = { currency: "EUR", changes: 0, lastBackup: null, key: null, tested: false, deleted: {}, file: null, remote: null, categories: {}, investments: {}, accounts: {}, currencies: {}, recurring: {}, language: "", uiLanguage: "", start: "" };
 const FILE = "money.moneyapp"; // the same name everywhere; devices merge into it
 let view = "add", form, search = "", limit = 100, opened = null, correcting = null, rating = null; // the account whose balance is being corrected, the currency whose rate is being changed
 
@@ -372,10 +372,7 @@ function addView() {
   update();
   return [
     h("h1", {}, f.original ? t("Edit entry") : f.rule ? t("Edit recurring payment") : f.due ? t("Confirm payment") : t("New entry")),
-    !special && updateCard(),
-    !special && confirmReminder(),
-    !special && belowReminder(),
-    !special && backupReminder(),
+    ...(special ? [] : reminders()),
     h("div", { class: "segments" }, TYPES.map(tp => h("button", {
       "aria-pressed": f.type === tp, onclick: () => {
         const { amount, date, note, original, repeat, rule, due } = f;
@@ -493,6 +490,10 @@ async function saveRepeat(f, entry) {
 
 // ---- recurring payments ----
 
+/** What needs attention. Shown under Add and on the page the app starts with. */
+const reminders = () => [confirmReminder(), belowReminder(), backupReminder()];
+const startReminders = name => (startPage() === name ? reminders() : []);
+
 function confirmReminder() {
   const n = toConfirm().length;
   return n > 0 && h("div", { class: "card warn" }, h("button", { class: "row", onclick: () => show("recurring") }, h("span", {}, tf("Recurring payments to confirm: {0}", n)), "›"));
@@ -577,7 +578,7 @@ function historyView() {
       found.length > limit ? h("button", { class: "wide", onclick: () => { limit += 200; fill(); } }, t("Show more")) : "");
   };
   fill();
-  return [h("h1", {}, t("History")), h("input", {
+  return [h("h1", {}, t("History")), ...startReminders("history"), h("input", {
     class: "search", type: "search", placeholder: t("Search category, account, note, amount"), value: search, "aria-label": t("Search"),
     oninput: e => { search = e.target.value; limit = 100; fill(); },
   }), list];
@@ -628,7 +629,7 @@ function reportsView() {
     },
   }, h("span", {}, label(g, inner) || "–"), h("span", { class: "num" }, whole(g.cents)), h("span", { class: "track" }, h("i", { style: `width: ${Math.max(0, g.cents) / most * 100}%` })));
 
-  return [h("h1", {}, t("Reports")),
+  return [h("h1", {}, t("Reports")), ...startReminders("reports"),
     h("div", { class: "segments" }, [[t("Month"), false], [t("Year"), true]].map(([lbl, y]) => h("button", {
       "aria-pressed": yearly === y, onclick: () => yearly !== y && go(y ? period.slice(0, 4) : period === now.slice(0, 4) ? now.slice(0, 7) : period + "-12"),
     }, lbl))),
@@ -677,7 +678,7 @@ function accountsView() {
   ask();
   return [
     h("h1", {}, t("Accounts")),
-    belowReminder(),
+    ...(startPage() === "accounts" ? reminders() : [belowReminder()]),
     h("div", { class: "card" }, all.map(([n, c]) => h("button", { class: "row", onclick: () => { correcting = n; render(); $("view").scrollTop = 0; } },
       h("span", {}, n, ahead && (expected.get(n) ?? 0) !== c && h("small", {}, `${shortDay(end)}: ≈ ${moneyIn(expected.get(n) ?? 0, codeOf(n))}`)), h("span", { class: "num right" + (c < 0 ? " bad" : "") }, moneyIn(c, codeOf(n)), codeOf(n) && h("small", {}, money(values.get(n)))), h("span", { class: "quiet", "aria-hidden": "true" }, "›"))),
       row(t("Total"), [...values.values()].reduce((s, x) => s + x, 0), true), ahead && expectedRow(end, expected)),
@@ -962,6 +963,12 @@ function uiLanguageSelect() {
   }, [["", t("Automatic")], ...i18n.LANGUAGES].map(([code, name]) => h("option", { value: code, selected: code === (meta.uiLanguage || "") }, name))));
 }
 
+const START = ["add", "history", "reports", "accounts"];
+const startPage = () => (START.includes(meta.start) ? meta.start : "add");
+const startSelect = () => h("label", {}, h("span", {}, t("Start page")), h("select", {
+  id: "start-page", onchange: guard(async e => { const start = e.target.value; await serial(() => setMeta({ start })); }),
+}, START.map(name => h("option", { value: name, selected: name === startPage() }, t(VIEWS[name][0])))));
+
 function welcome() {
   const used = entries.length > 0 || Object.keys(meta.deleted).length > 0, proposal = used ? meta.currency : core.currencyFor(navigator.language);
   const currency = h("select", { id: "currency", disabled: used }, [...new Set([...core.CURRENCIES, proposal])].map(c => h("option", { value: c, selected: c === proposal }, currencyName(c))));
@@ -1012,7 +1019,6 @@ function backupView() {
   const last = meta.lastBackup ? new Date(meta.lastBackup).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : t("never");
   return [
     h("h1", {}, t("Backup")),
-    updateCard(),
     meta.key ? h("div", { class: "card" },
       h("p", {}, tf("Last saved: {0}", last)),
       h("p", { class: meta.changes ? "bad" : "good" }, meta.changes ? tf("Changes not saved to the file: {0}", meta.changes.toLocaleString()) : t("Everything is saved")),
@@ -1040,7 +1046,8 @@ function backupView() {
       accounts().length > 0 && Object.keys(meta.categories).length > 0 && h("label", {}, h("span", {}, t("Category names")), h("select", {
         id: "language", onchange: guard(async e => { const language = e.target.value; await serial(() => setMeta({ language })); render(); }),
       }, core.LANGUAGES.map(([code, name]) => h("option", { value: code, selected: code === meta.language }, t(name))))),
-      uiLanguageSelect()),
+      uiLanguageSelect(),
+      startSelect()),
     h("div", { class: "card" }, h("h2", {}, t("Bring in data")), !meta.key && filePicker(t("Restore a backup"), openBackup), importer()),
     meta.key && h("details", { class: "card" }, h("summary", {}, t("Change backup password")), h("p", { class: "quiet" }, t("Older backups still need the old password.")), passwordForm()),
     aboutLink(),
@@ -1356,8 +1363,9 @@ function aboutView() {
 // ---- updates ----
 
 let updateReady = false;
-const updateCard = () => updateReady && h("div", { class: "card warn" }, h("button", { class: "row", onclick: () => location.reload() },
-  h("span", {}, t("A new version of the app is ready")), t("Update ›")));
+/** Has its own place above the tabs, so that it shows on every page without drawing the page again. */
+const updateNotice = () => $("update").replaceChildren(updateReady ? h("button", { class: "row", onclick: () => location.reload() },
+  h("span", {}, t("A new version of the app is ready")), t("Update ›")) : "");
 
 async function watchForUpdates() {
   const workers = navigator.serviceWorker;
@@ -1366,7 +1374,7 @@ async function watchForUpdates() {
   workers.addEventListener("controllerchange", () => {
     if (!updating) return;
     updateReady = true;
-    if (!opened && !form?.amount && !form?.original && !correcting && !rating && !trade && view !== "history" && !document.activeElement?.matches("input")) render();
+    updateNotice();
   });
   const registration = await workers.register("sw.js");
   document.addEventListener("visibilitychange", () => { if (!document.hidden) registration.update().catch(() => {}); });
@@ -1392,6 +1400,7 @@ function render() {
   navigation();
 }
 function navigation() {
+  updateNotice(); // in the language chosen now
   $("nav").replaceChildren(...Object.entries(VIEWS).filter(([, [label]]) => label).map(([name, [label]]) => h("button", {
     "aria-current": view === name ? "page" : "false", onclick: () => show(name),
   }, t(label), name === "backup" && meta.changes > 0 && h("span", { class: "badge" }, meta.changes > 99 ? "99+" : String(meta.changes)))));
@@ -1414,6 +1423,7 @@ try {
   entries = saved.entries;
   meta = { ...meta, ...saved.meta };
   await i18n.load(meta.uiLanguage);
+  if (accounts().length) view = startPage();
   render();
   store.onOtherTab(guard(async () => {
     await serial(() => {}); // reads what the other tab saved
