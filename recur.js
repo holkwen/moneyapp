@@ -118,6 +118,7 @@ export function next(rule, after, currency, count = 1) {
  * the balances after it are in units of each account. accounts, only those that pay something: { account, now, lowest, date, id, about, below };
  * date and id say what leads to the lowest balance (empty if it is today's), below is the first day under zero, unless it is so already or the
  * account is one that is paid off regularly, such as a credit card.
+ * expected: the balance of every account at the end of the month, whose last day is `end`, in units of each account.
  * Desktop: Outlook.cs has the same rules, and outlook-cases.json tests both.
  */
 export function outlook(recurring, entries, deleted, money, today, currency, days = 31) {
@@ -142,7 +143,12 @@ export function outlook(recurring, entries, deleted, money, today, currency, day
     }
     if (steps.some(s => s.side === "from")) accounts.push(result);
   }
-  return { moves, accounts };
+  const end = addDays(firstOfNextMonth(today), -1), expected = new Map(start);
+  for (const m of moves) if (m.date <= end) for (const side of ["from", "to"]) {
+    const account = m.item[side];
+    if (account) expected.set(account, (expected.get(account) ?? 0) + (side === "to" ? 1 : -1) * unitsOf(m.item, side, money));
+  }
+  return { moves, accounts, end, expected };
 }
 
 /** The entry of a payment. Its time of change is fixed, so that a correction or deletion on any device is always later. */

@@ -648,6 +648,7 @@ function reportsView() {
 function accountsView() {
   const values = core.worth(entries, meta), all = [...core.balances(entries, meta)].sort((a, b) => values.get(b[0]) - values.get(a[0]));
   const used = [...new Set(all.map(([n]) => codeOf(n)).filter(Boolean))].sort();
+  const { moves, end, expected } = outlook(), ahead = moves.length > 0 || Object.values(meta.recurring).some(r => !r.deleted); // otherwise nothing is known to come
   const month = today().slice(0, 7), tot = core.totals(entries, month, meta.categories);
   const row = (name, cents, strong) => h("div", { class: "row" }, h(strong ? "b" : "span", {}, name), h(strong ? "b" : "span", { class: "num" + (cents < 0 ? " bad" : "") }, money(cents)));
   if (!all.length) return welcome();
@@ -678,8 +679,8 @@ function accountsView() {
     h("h1", {}, t("Accounts")),
     belowReminder(),
     h("div", { class: "card" }, all.map(([n, c]) => h("button", { class: "row", onclick: () => { correcting = n; render(); $("view").scrollTop = 0; } },
-      h("span", {}, n), h("span", { class: "num right" + (c < 0 ? " bad" : "") }, moneyIn(c, codeOf(n)), codeOf(n) && h("small", {}, money(values.get(n)))), h("span", { class: "quiet", "aria-hidden": "true" }, "›"))),
-      row(t("Total"), [...values.values()].reduce((s, x) => s + x, 0), true)),
+      h("span", {}, n, ahead && (expected.get(n) ?? 0) !== c && h("small", {}, `${shortDay(end)}: ≈ ${moneyIn(expected.get(n) ?? 0, codeOf(n))}`)), h("span", { class: "num right" + (c < 0 ? " bad" : "") }, moneyIn(c, codeOf(n)), codeOf(n) && h("small", {}, money(values.get(n)))), h("span", { class: "quiet", "aria-hidden": "true" }, "›"))),
+      row(t("Total"), [...values.values()].reduce((s, x) => s + x, 0), true), ahead && expectedRow(end, expected)),
     used.length > 0 && h("div", { class: "card" }, h("h2", {}, t("Exchange rates")), used.map(code => {
       const r = core.rateOf(code, meta), flip = r && r.rate < 1;
       return h("button", { class: "row", onclick: () => { rating = code; render(); $("view").scrollTop = 0; } }, h("span", {}, currencyName(code), r && h("small", {}, shortDay(r.date))),
@@ -710,6 +711,13 @@ function accountsView() {
         }),
       }, t("Add account"))),
   ];
+}
+
+/** What all accounts together should have at the end of the month. */
+function expectedRow(end, expected) {
+  const total = [...core.worthOf(expected, meta).values()].reduce((s, x) => s + x, 0);
+  return h("div", { class: "row", id: "expected" }, h("span", {}, h("b", {}, t("Expected at month end")), h("small", {}, `${shortDay(end)} · ${t("Known payments only, without everyday spending")}`)),
+    h("b", { class: "num right" + (total < 0 ? " bad" : "") }, "≈ " + money(total)));
 }
 
 /** The rate of a currency as it is today. */

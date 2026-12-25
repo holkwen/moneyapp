@@ -181,7 +181,8 @@ export function balances(entries, money = {}) {
 }
 
 /** What the balances are worth now, in cents of the main currency. */
-export const worth = (entries, money = {}) => new Map([...balances(entries, money)].map(([account, units]) => {
+export const worth = (entries, money = {}) => worthOf(balances(entries, money), money);
+export const worthOf = (balances, money = {}) => new Map([...balances].map(([account, units]) => {
   const code = currencyOf(account, money);
   return [account, code ? toCents(units, code, rateOf(code, money)?.rate ?? 0, money) : units];
 }));

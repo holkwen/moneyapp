@@ -201,9 +201,10 @@ for (const c of JSON.parse(readFileSync(new URL("./recurring-cases.json", import
 // what comes, with the same cases as the desktop app
 for (const c of JSON.parse(readFileSync(new URL("./outlook-cases.json", import.meta.url), "utf8"))) {
   const blank = { from: "", to: "", category: "", subcategory: "", note: "" }, rules = Object.fromEntries(Object.entries(c.rules).map(([k, r]) => [k, { ...blank, every: 1, unit: "month", last: false, shift: "keep", since: r.start, end: "", ask: false, paused: false, ...r }]));
-  const { moves, accounts } = recur.outlook(rules, c.entries.map(e => ({ ...blank, ...e })), Object.fromEntries((c.deleted ?? []).map(id => [id, ""])), {}, c.today, "EUR");
+  const { moves, accounts, expected } = recur.outlook(rules, c.entries.map(e => ({ ...blank, ...e })), Object.fromEntries((c.deleted ?? []).map(id => [id, ""])), {}, c.today, "EUR");
   assert.deepEqual(moves.map(m => [m.id, m.date, m.fromAfter ?? null, m.toAfter ?? null]), c.moves, c.name);
   assert.deepEqual(accounts.map(a => [a.account, a.now, a.lowest, a.date || null, a.id || null, a.about, a.below || null]), c.accounts, `${c.name}: accounts`);
+  if (c.end) assert.deepEqual(Object.fromEntries(expected), c.end, `${c.name}: month end`);
 }
 { // an account in another currency, in its own units
   const money = { accounts: { Dollars: { currency: "USD" } }, currencies: { USD: { name: "", decimals: 2, rates: { "2027-01-01": "0.5" } } } };
