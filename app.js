@@ -30,6 +30,23 @@ function h(tag, props = {}, ...children) {
   return el;
 }
 
+/** Builds a part of a drawing. */
+function drawn(tag, attributes, ...children) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attributes)) el.setAttribute(k, v);
+  el.append(...children);
+  return el;
+}
+const ICONS = {
+  add: "M12 5v14 M5 12h14", history: "M8 6h12 M8 12h12 M8 18h12 M4 6h.01 M4 12h.01 M4 18h.01", reports: "M5 20v-9 M12 20V5 M19 20v-6",
+  accounts: "M4 7h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4z M4 7l11-3v3 M16 13h.01", backup: "M7 18a4 4 0 0 1 0-8 5 5 0 0 1 10 0 4 4 0 0 1 0 8z",
+  bank: "M4 10h16 M5 10l7-5 7 5 M7 10v7 M12 10v7 M17 10v7 M4 19h16", savings: "M5 12a7 6 0 0 1 14 0v4h-2v3h-3v-2h-4v2H7v-3a6 6 0 0 1-2-4z M15 11h.01", cash: "M3 7h18v10H3z M12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
+  card: "M3 6h18v12H3z M3 10h18 M7 15h3", shares: "M4 17l5-5 4 3 7-8 M15 7h5v5", coin: "M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M12 8v8 M9.5 10h5 M9.5 14h5",
+  in: "M12 5v14 M6 13l6 6 6-6", out: "M12 19V5 M6 11l6-6 6 6", move: "M4 9h15l-4-4 M20 15H5l4 4", repeat: "M4 11a8 8 0 0 1 14-4l2 2 M20 4v5h-5 M20 13a8 8 0 0 1-14 4l-2-2 M4 20v-5h5",
+};
+const icon = (name, size = 20) => drawn("svg", { class: "icon", viewBox: "0 0 24 24", width: size, height: size, "aria-hidden": "true" }, drawn("path", { d: ICONS[name] }));
+const round = name => h("span", { class: "round" }, icon(name));
+
 let toastTimer;
 function toast(text, action, run) {
   $("toast").replaceChildren(h("span", {}, text), action ? h("button", { onclick: () => { $("toast").className = ""; run(); } }, action) : "");
@@ -679,17 +696,15 @@ function accountsView() {
   return [
     h("h1", {}, t("Accounts")),
     ...(startPage() === "accounts" ? reminders() : [belowReminder()]),
-    h("div", { class: "card" }, all.map(([n, c]) => h("button", { class: "row", onclick: () => { correcting = n; render(); $("view").scrollTop = 0; } },
-      h("span", {}, n, ahead && (expected.get(n) ?? 0) !== c && h("small", {}, `${shortDay(end)}: ≈ ${moneyIn(expected.get(n) ?? 0, codeOf(n))}`)), h("span", { class: "num right" + (c < 0 ? " bad" : "") }, moneyIn(c, codeOf(n)), codeOf(n) && h("small", {}, money(values.get(n)))), h("span", { class: "quiet", "aria-hidden": "true" }, "›"))),
-      row(t("Total"), [...values.values()].reduce((s, x) => s + x, 0), true), ahead && expectedRow(end, expected)),
+    heroCard([...values.values()].reduce((s, x) => s + x, 0), ahead && { end, cents: [...core.worthOf(expected, meta).values()].reduce((s, x) => s + x, 0) }),
+    h("div", { class: "card list" }, all.map(([n, c]) => h("button", { class: "row", onclick: () => { correcting = n; render(); $("view").scrollTop = 0; } }, round(kindOfAccount(n)),
+      h("span", {}, n, ahead && (expected.get(n) ?? 0) !== c && h("small", {}, `${shortDay(end)}: ≈ ${moneyIn(expected.get(n) ?? 0, codeOf(n))}`)), h("span", { class: "num right" + (c < 0 ? " bad" : "") }, moneyIn(c, codeOf(n)), codeOf(n) && h("small", {}, money(values.get(n)))), h("span", { class: "quiet", "aria-hidden": "true" }, "›")))),
+    comingCard(moves),
     used.length > 0 && h("div", { class: "card" }, h("h2", {}, t("Exchange rates")), used.map(code => {
       const r = core.rateOf(code, meta), flip = r && r.rate < 1;
       return h("button", { class: "row", onclick: () => { rating = code; render(); $("view").scrollTop = 0; } }, h("span", {}, currencyName(code), r && h("small", {}, shortDay(r.date))),
         h("span", { class: "num" }, r ? `1 ${flip ? meta.currency : code} = ${(flip ? 1 / r.rate : r.rate).toLocaleString(undefined, { maximumSignificantDigits: 8 })} ${flip ? code : meta.currency}` : "–"), h("span", { class: "quiet", "aria-hidden": "true" }, "›"));
     }), h("p", { class: "quiet" }, t("Only you enter rates. The newest one values your balances; past entries keep the rate they were made with."))),
-    wealthCard(),
-    h("div", { class: "card" }, h("button", { class: "row", onclick: () => show("recurring") }, h("span", {}, t("Recurring payments")),
-      toConfirm().length > 0 && h("span", { class: "badge" }, String(toConfirm().length)), h("span", { class: "quiet", "aria-hidden": "true" }, "›"))),
     h("div", { class: "card" }, h("h2", {}, t("This month")), row(t("Income"), tot.income), row(t("Expenses, refunds deducted"), tot.expense), row(t("Invested"), tot.investment)),
     h("div", { class: "card" }, h("h2", {}, t("Add an account")),
       h("label", {}, h("span", {}, t("Name")), name), h("label", {}, h("span", {}, t("Currency")), currency), ownRows, h("label", {}, h("span", {}, t("Balance now")), start), rateRow,
@@ -715,10 +730,52 @@ function accountsView() {
 }
 
 /** What all accounts together should have at the end of the month. */
-function expectedRow(end, expected) {
-  const total = [...core.worthOf(expected, meta).values()].reduce((s, x) => s + x, 0);
-  return h("div", { class: "row", id: "expected" }, h("span", {}, h("b", {}, t("Expected at month end")), h("small", {}, `${shortDay(end)} · ${t("Known payments only, without everyday spending")}`)),
-    h("b", { class: "num right" + (total < 0 ? " bad" : "") }, "≈ " + money(total)));
+/** A picture for an account, guessed from its name in the languages of the app, its currency and its use. */
+const NAMED = [
+  ["shares", /depot|broker|invest|aktien|portfolio|securit|wertpapier|titres|valores/i],
+  ["savings", /sav(e|ing)|spar|tagesgeld|festgeld|ahorro|épargne|livret|risparmi|poupan|oszcz|spoř|opspar|sääst|econom|megtakar|αποταμ|birikim|заощад/i],
+  ["card", /card|karte|carte|tarjeta|carta|cartão|kaart|karta|kort|kortti|kártya|κάρτα|kart|картка|visa|master|amex/i],
+  ["cash", /cash|bargeld|geldb|wallet|efectivo|espèces|contant|dinheiro|gotówk|hotovost|kontant|käteinen|numerar|készpénz|μετρητ|nakit|готівк|portemon/i],
+];
+const kindOfAccount = name => codeOf(name) && core.decimalsOf(codeOf(name), meta) > 2 ? "coin"
+  : Object.values(meta.recurring).some(r => !r.deleted && r.owed && r.to === name) ? "card" : NAMED.find(([, words]) => words.test(name))?.[0] ?? "bank";
+
+/** The total at the end of each of the last twelve months, with today's exchange rates; from the first entry on. */
+function pastTotals(now) {
+  const month = today().slice(0, 7), first = entries.reduce((a, e) => (!e.opening && e.date < a ? e.date : a), today()).slice(0, 7), past = [];
+  for (let m = core.shift(month, -12); m < month; m = core.shift(m, 1)) if (m >= first) past.push(m);
+  return [...past.map(m => [...core.worth(entries.filter(e => e.opening || e.date.slice(0, 7) <= m), meta).values()].reduce((s, x) => s + x, 0)), now];
+}
+
+function trendLine(now, ahead) {
+  const past = pastTotals(now), all = ahead ? [...past, ahead.cents] : past;
+  if (past.length < 3) return null; // too little for a line
+  const low = Math.min(...all), span = Math.max(...all) - low || 1, x = i => 5 + i * 304 / (all.length - 1), y = v => 52 - (v - low) / span * 44;
+  const at = i => `${x(i).toFixed(1)} ${y(all[i]).toFixed(1)}`, line = "M" + past.map((_, i) => at(i)).join(" L"), last = past.length - 1;
+  return drawn("svg", { viewBox: "0 0 314 60", "aria-hidden": "true" }, drawn("path", { class: "under", d: `${line} L${x(last)} 60 L${x(0)} 60 Z` }), drawn("path", { class: "trend", d: line }),
+    ...(ahead ? [drawn("path", { class: "trend ahead", d: `M${at(last)} L${at(last + 1)}` })] : []), drawn("circle", { class: "dot", cx: x(all.length - 1), cy: y(all.at(-1)), r: 4 }));
+}
+
+/** The figures that matter most: the total, what is expected at the end of the month, and the wealth with investments. */
+function heroCard(total, ahead) {
+  const p = portfolio(), text = money(total);
+  return h("div", { class: "hero" },
+    h("div", { class: "total" + (text.length > 14 ? " long" : "") }, h("small", {}, t("Total")), h("b", { class: "num" }, text)),
+    trendLine(total, ahead),
+    (p || ahead) && h("div", { class: "pair" },
+      p && h("button", { id: "wealth", onclick: () => show("investments") }, h("small", {}, t("Total wealth"), " ›"), h("b", { class: "num" }, amountOf(invest.wealth(p, entries, core.worth(entries, meta)).total))),
+      ahead && h("div", { id: "expected" }, h("small", {}, t("Expected at month end")), h("b", { class: "num" }, "≈ " + money(ahead.cents)))),
+    ahead && h("small", { class: "note" }, `${shortDay(ahead.end)} · ${t("Known payments only, without everyday spending")}`));
+}
+
+/** The next payments, and the way to all recurring ones. */
+function comingCard(moves) {
+  const { category, subcategory } = names();
+  return h("div", { class: "card" }, moves.length > 0 && h("h2", {}, t("Next 31 days")), moves.slice(0, 3).map(({ item, open, date, about }) => h("div", { class: "row" }, round(!item.from ? "in" : item.to ? "move" : "out"),
+    h("span", {}, subcategory(item.category, item.subcategory) || category(item.category), h("small", {}, open ? t("To confirm") : day(date))),
+    h("span", { class: "num right" + (item.from ? "" : " good") }, (about ? "≈ " : "") + (item.from && item.to ? "" : item.from ? "−" : "+") + money(item.cents)))),
+    h("button", { class: "row", onclick: () => show("recurring") }, round("repeat"), h("span", {}, t("Recurring payments")),
+      toConfirm().length > 0 && h("span", { class: "badge" }, String(toConfirm().length)), h("span", { class: "quiet", "aria-hidden": "true" }, "›")));
 }
 
 /** The rate of a currency as it is today. */
@@ -807,13 +864,6 @@ const putRecord = (id, record) => serial(async () => {
 const pair = (name, value, strong, cls = "") => h("div", { class: "row" }, h(strong ? "b" : "span", {}, name), h(strong ? "b" : "span", { class: `num ${cls}` }, value));
 
 /** On the accounts page, once there is broker data. */
-function wealthCard() {
-  const p = portfolio();
-  if (!p) return null;
-  return h("div", { class: "card" }, h("button", { class: "row", onclick: () => show("investments") },
-    h("span", {}, h("b", {}, t("Total wealth")), h("small", {}, t("With your investments"))), h("b", { class: "num" }, amountOf(invest.wealth(p, entries, core.worth(entries, meta)).total)), h("span", { class: "quiet", "aria-hidden": "true" }, "›")));
-}
-
 function investmentsView() {
   const p = portfolio(), back = h("button", { class: "wide", onclick: () => show("accounts") }, t("Back"));
   if (!p) return [h("h1", {}, t("Investments")), h("p", {}, t("There is no broker data in your file.")), back];
@@ -1403,7 +1453,7 @@ function navigation() {
   updateNotice(); // in the language chosen now
   $("nav").replaceChildren(...Object.entries(VIEWS).filter(([, [label]]) => label).map(([name, [label]]) => h("button", {
     "aria-current": view === name ? "page" : "false", onclick: () => show(name),
-  }, t(label), name === "backup" && meta.changes > 0 && h("span", { class: "badge" }, meta.changes > 99 ? "99+" : String(meta.changes)))));
+  }, icon(name, 22), t(label), name === "backup" && meta.changes > 0 && h("span", { class: "badge" }, meta.changes > 99 ? "99+" : String(meta.changes)))));
 }
 
 window.addEventListener("online", () => { if (meta.remote) autoSync(); });
