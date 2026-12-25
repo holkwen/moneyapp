@@ -198,6 +198,18 @@ for (const c of JSON.parse(readFileSync(new URL("./recurring-cases.json", import
   assert.deepEqual(recur.due({ a: rule }, [], {}, c.today, c.currency).map(p => [p.planned, p.date]), c.due, c.name);
   assert.deepEqual(recur.next(rule, c.today, c.currency, Math.max(1, c.next.length)), c.next, `${c.name}: next`);
 }
+// what comes, with the same cases as the desktop app
+for (const c of JSON.parse(readFileSync(new URL("./outlook-cases.json", import.meta.url), "utf8"))) {
+  const blank = { from: "", to: "", category: "", subcategory: "", note: "" }, rules = Object.fromEntries(Object.entries(c.rules).map(([k, r]) => [k, { ...blank, every: 1, unit: "month", last: false, shift: "keep", since: r.start, end: "", ask: false, paused: false, ...r }]));
+  const { moves, accounts } = recur.outlook(rules, c.entries.map(e => ({ ...blank, ...e })), Object.fromEntries((c.deleted ?? []).map(id => [id, ""])), {}, c.today, "EUR");
+  assert.deepEqual(moves.map(m => [m.id, m.date, m.fromAfter ?? null, m.toAfter ?? null]), c.moves, c.name);
+  assert.deepEqual(accounts.map(a => [a.account, a.now, a.lowest, a.date || null, a.id || null, a.about, a.below || null]), c.accounts, `${c.name}: accounts`);
+}
+{ // an account in another currency, in its own units
+  const money = { accounts: { Dollars: { currency: "USD" } }, currencies: { USD: { name: "", decimals: 2, rates: { "2027-01-01": "0.5" } } } };
+  const e = { id: "x", date: "2027-01-20", from: "Dollars", to: "", cents: 1000, fromUnits: 2000 };
+  assert.deepEqual(recur.outlook({}, [e], {}, money, "2027-01-10", "EUR").accounts.map(a => [a.lowest, a.below]), [[-2000, "2027-01-20"]]);
+}
 { // two devices, both offline
   const rent = { start: "2026-08-01", every: 1, unit: "month", last: false, shift: "next", since: "2026-08-01", end: "", ask: false, paused: false,
     cents: 90000, category: "Housing", subcategory: "", from: "Bank", to: "", note: "", modified: "2026-07-20T10:00:00.000Z" };
@@ -223,7 +235,7 @@ for (const c of JSON.parse(readFileSync(new URL("./recurring-cases.json", import
   assert.deepEqual([recur.revise(over, { ...over, end: "" }, now).since, recur.revise(over, { ...over, cents: 1 }, now).since, recur.revise(rent, { ...rent, end: "2026-12-31" }, now).since], [now, "2026-08-01", "2026-08-01"], "going on after the end adds nothing for the time between");
   assert.deepEqual([[rent, dearer], [rent, later], [{ ...rent, ask: true }, rent], [rent, { ...rent, ask: true }]].map(([a, b]) => recur.needsAnswers(a, b)), [false, true, true, false]);
   assert.deepEqual(recur.due({ rent: later }, a.entries, {}, "2026-10-15", "EUR").map(p => p.date), ["2026-10-12"], "no past payments with a new schedule");
-  assert.deepEqual(recur.upcoming({ rent }, a.entries, {}, "2026-09-02", "EUR").map(p => p.date), ["2026-10-01"]);
+  assert.deepEqual(recur.outlook({ rent }, a.entries, {}, {}, "2026-09-02", "EUR").moves.map(p => p.date), ["2026-10-01"]);
   assert.deepEqual([...core.balances(a.entries)], [...core.balances(core.merge(a, base).entries)], "what is to come does not count");
   // merging and replacing rules
   const changed = { ...base, recurring: { rent: { ...dearer, modified: "2026-09-20T10:00:00.000Z" } } }, ended = { ...base, recurring: { rent: { deleted: true, modified: "2026-09-21T10:00:00.000Z" } } };

@@ -317,7 +317,6 @@
   "There are none yet. Rent, salary, subscriptions and savings can be entered once and then added by the app.": "Jeszcze żadnych nie ma. Czynsz, wynagrodzenie, subskrypcje i oszczędności wystarczy wpisać raz, a potem dodaje je aplikacja.",
   "New recurring payment": "Nowa płatność cykliczna",
   "Next 31 days": "Następne 31 dni",
-  "These do not count in your balances yet.": "Nie są jeszcze wliczone w salda.",
   "Does not repeat": "Bez powtarzania",
   "Weekly": "Co tydzień",
   "Monthly": "Co miesiąc",
@@ -331,5 +330,10 @@
   "Every month": "Co miesiąc",
   "Every {0} months": "Co {0} mies.",
   "Every year": "Co rok",
-  "Every {0} years": "Co ile lat: {0}"
+  "Every {0} years": "Co ile lat: {0}",
+  "Lowest balance in the next 31 days": "Najniższe saldo w ciągu następnych 31 dni",
+  "{0}, after {1}": "{0}, po płatności: {1}",
+  "Not below today's balance": "Nie poniżej dzisiejszego salda",
+  "With the balance after each payment. Everyday spending is not included. On the same day, money goes out before it comes in.": "Z saldem po każdej płatności. Codzienne wydatki nie są uwzględnione. Tego samego dnia pieniądze najpierw wychodzą, a dopiero potem wpływają.",
+  "{0} may fall below zero on {1}": "{0} może spaść poniżej zera: {1}"
 }

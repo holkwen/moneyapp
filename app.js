@@ -369,6 +369,7 @@ function addView() {
     h("h1", {}, f.original ? t("Edit entry") : f.rule ? t("Edit recurring payment") : f.due ? t("Confirm payment") : t("New entry")),
     !special && updateCard(),
     !special && confirmReminder(),
+    !special && belowReminder(),
     !special && backupReminder(),
     h("div", { class: "segments" }, TYPES.map(tp => h("button", {
       "aria-pressed": f.type === tp, onclick: () => {
@@ -492,6 +493,13 @@ function confirmReminder() {
   return n > 0 && h("div", { class: "card warn" }, h("button", { class: "row", onclick: () => show("recurring") }, h("span", {}, tf("Recurring payments to confirm: {0}", n)), "›"));
 }
 
+const outlook = () => recur.outlook(meta.recurring, entries, meta.deleted, meta, today(), meta.currency);
+
+function belowReminder() {
+  const low = outlook().accounts.filter(a => a.below);
+  return low.length > 0 && h("div", { class: "card warn" }, low.map(a => h("button", { class: "row", onclick: () => show("recurring") }, h("span", {}, tf("{0} may fall below zero on {1}", a.account, day(a.below))), "›")));
+}
+
 function editRule(key) {
   const old = meta.recurring[key], { cents, category, subcategory, from, to, note, start, every, unit, last, shift, end, ask } = old;
   form = { type: typeOf(old), amount: amountText(cents, ""), date: start, category, subcategory, from, to, note, rule: { key, old }, repeat: { kind: last ? "last" : unit, every: String(every), shift: last ? undefined : shift, end, ask } };
@@ -505,9 +513,11 @@ function confirmDue({ id, rule, date }) {
 }
 
 function recurringView() {
-  const now = today(), rules = Object.entries(meta.recurring).filter(([, r]) => !r.deleted), open = toConfirm(), soon = recur.upcoming(meta.recurring, entries, meta.deleted, now, meta.currency);
+  const now = today(), rules = Object.entries(meta.recurring).filter(([, r]) => !r.deleted), open = toConfirm(), { moves, accounts: low } = outlook();
   const name = r => names().subcategory(r.category, r.subcategory) || names().category(r.category);
   const amount = r => h("span", { class: "num right" + (r.from ? "" : " good") }, (r.from && r.to ? "" : r.from ? "−" : "+") + money(r.cents));
+  const balance = (account, units, about) => `${about ? "≈ " : ""}${moneyIn(units, codeOf(account))}`;
+  const after = m => [m.item.from && `${m.item.from}: ${balance(m.item.from, m.fromAfter)}`, m.item.to && `${m.item.to}: ${balance(m.item.to, m.toAfter)}`].filter(Boolean).join(" → ").replaceAll("-", "-\u2060"); // keeps a minus sign on the line of its amount
   const about = r => [r.from && r.to ? `${r.from} → ${r.to}` : r.from || r.to, r.note];
   const row = (r, small, onclick) => h(onclick ? "button" : "div", { class: "row", ...(onclick && { onclick }) }, h("span", {}, name(r), h("small", {}, small.filter(Boolean).join(" · "))), amount(r));
   const state = r => { const [next] = recur.next(r, now, meta.currency); return r.paused ? t("Paused") : next ? tf("Next: {0}", day(next)) : t("No more payments"); };
@@ -516,7 +526,11 @@ function recurringView() {
     h("div", { class: "card" }, rules.length ? rules.sort(([, a], [, b]) => name(a).localeCompare(name(b))).map(([key, r]) => row(r, [describe(r), state(r), ...about(r)], () => editRule(key)))
       : h("p", { class: "quiet" }, t("There are none yet. Rent, salary, subscriptions and savings can be entered once and then added by the app."))),
     h("button", { class: "wide", onclick: () => { form = { ...newForm(), repeat: newRepeat() }; show("add"); } }, t("New recurring payment")),
-    soon.length > 0 && h("div", { class: "card spaced" }, h("h2", {}, t("Next 31 days")), soon.map(p => row(p.rule, [day(p.date), ...about(p.rule)])), h("p", { class: "quiet" }, t("These do not count in your balances yet."))),
+    low.length > 0 && h("div", { class: "card spaced" }, h("h2", {}, t("Lowest balance in the next 31 days")), low.map(a => h("div", { class: "row" },
+      h("span", {}, a.account, h("small", {}, a.id ? tf("{0}, after {1}", day(a.date), name(moves.find(m => m.id === a.id).item)) : t("Not below today's balance"))),
+      h("span", { class: "num right" + (a.lowest < 0 ? " bad" : "") }, balance(a.account, a.lowest, a.about))))),
+    moves.length > 0 && h("div", { class: "card spaced" }, h("h2", {}, t("Next 31 days")), moves.map(m => row(m.item, [m.open ? t("To confirm") : day(m.date), after(m), m.item.note])),
+      h("p", { class: "quiet" }, t("With the balance after each payment. Everyday spending is not included. On the same day, money goes out before it comes in."))),
     h("button", { class: "wide", onclick: () => show("accounts") }, t("Back"))];
 }
 
@@ -657,6 +671,7 @@ function accountsView() {
   ask();
   return [
     h("h1", {}, t("Accounts")),
+    belowReminder(),
     h("div", { class: "card" }, all.map(([n, c]) => h("button", { class: "row", onclick: () => { correcting = n; render(); $("view").scrollTop = 0; } },
       h("span", {}, n), h("span", { class: "num right" + (c < 0 ? " bad" : "") }, moneyIn(c, codeOf(n)), codeOf(n) && h("small", {}, money(values.get(n)))), h("span", { class: "quiet", "aria-hidden": "true" }, "›"))),
       row(t("Total"), [...values.values()].reduce((s, x) => s + x, 0), true)),

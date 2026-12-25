@@ -317,7 +317,6 @@
   "There are none yet. Rent, salary, subscriptions and savings can be entered once and then added by the app.": "Nu există încă niciuna. Chiria, salariul, abonamentele și economiile se introduc o dată, apoi le adaugă aplicația.",
   "New recurring payment": "Plată recurentă nouă",
   "Next 31 days": "Următoarele 31 de zile",
-  "These do not count in your balances yet.": "Acestea nu sunt încă incluse în solduri.",
   "Does not repeat": "Nu se repetă",
   "Weekly": "Săptămânal",
   "Monthly": "Lunar",
@@ -331,5 +330,10 @@
   "Every month": "În fiecare lună",
   "Every {0} months": "Interval în luni: {0}",
   "Every year": "În fiecare an",
-  "Every {0} years": "Interval în ani: {0}"
+  "Every {0} years": "Interval în ani: {0}",
+  "Lowest balance in the next 31 days": "Cel mai mic sold în următoarele 31 de zile",
+  "{0}, after {1}": "{0}, după {1}",
+  "Not below today's balance": "Nu sub soldul de azi",
+  "With the balance after each payment. Everyday spending is not included. On the same day, money goes out before it comes in.": "Cu soldul după fiecare plată. Cheltuielile zilnice nu sunt incluse. În aceeași zi, banii ies înainte să intre.",
+  "{0} may fall below zero on {1}": "{0} poate scădea sub zero pe {1}"
 }

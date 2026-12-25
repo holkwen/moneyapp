@@ -4,6 +4,8 @@
 // Every payment has a planned date, which only depends on the schedule, and the date on which it happens, which skips closed days.
 // Desktop: Recurring.cs has the same rules, and recurring-cases.json tests both.
 
+import { balances, unitsOf } from "./core.js";
+
 const DAY = 864e5, SPARE = 10; // SPARE: more days than any payment is moved
 const number = date => Date.parse(date + "T00:00:00Z") / DAY;
 const text = n => new Date(n * DAY).toISOString().slice(0, 10);
@@ -82,10 +84,36 @@ export function next(rule, after, currency, count = 1) {
   return dates;
 }
 
-/** What comes in the next days: { key, rule, planned, date }. */
-export function upcoming(recurring, entries, deleted, today, currency, days = 31) {
-  const until = addDays(today, days);
-  return due(recurring, entries, deleted, until, currency).filter(p => p.date > today);
+/**
+ * What the known payments of the next days do to each account: recurring ones, and entries with a later date. Everyday spending is not guessed.
+ * What still waits for an answer counts today. On the same day, money leaves an account before any arrives, so the lowest balance is the worst case.
+ * moves: { id, key, date, open, about, item, fromAfter, toAfter }, where item is the rule or entry, `about` means that the amount may differ, and
+ * the balances after it are in units of each account. accounts, only those that pay something: { account, now, lowest, date, id, about, below };
+ * date and id say what leads to the lowest balance (empty if it is today's), below is the first day under zero, unless it is so already.
+ * Desktop: Outlook.cs has the same rules, and outlook-cases.json tests both.
+ */
+export function outlook(recurring, entries, deleted, money, today, currency, days = 31) {
+  const until = addDays(today, days), later = e => !e.opening && e.date > today, order = ({ item }) => (!item.to ? 0 : item.from ? 1 : 2);
+  const moves = [
+    ...due(recurring, entries, deleted, until, currency).map(p => ({ id: p.id, key: p.key, date: p.date > today ? p.date : today, open: p.date <= today, about: p.rule.ask, item: p.rule })),
+    ...entries.filter(e => later(e) && e.date <= until).map(e => ({ id: e.id, key: "", date: e.date, open: false, about: false, item: e })),
+  ].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : order(a) - order(b) || (a.id < b.id ? -1 : 1)));
+  const start = balances(entries.filter(e => !later(e)), money), accounts = [];
+  for (const account of [...new Set(moves.flatMap(m => [m.item.from, m.item.to]))].filter(Boolean).sort()) {
+    const now = start.get(account) ?? 0, result = { account, now, lowest: now, date: "", id: "", about: false, below: "" };
+    const steps = moves.flatMap(m => ["from", "to"].filter(side => m.item[side] === account).map(side => ({ m, side })));
+    steps.sort((a, b) => (a.m.date !== b.m.date ? (a.m.date < b.m.date ? -1 : 1) : (a.side === "to") - (b.side === "to")));
+    let balance = now, about = false;
+    for (const { m, side } of steps) {
+      balance += (side === "to" ? 1 : -1) * unitsOf(m.item, side, money);
+      m[side + "After"] = balance;
+      about ||= m.about;
+      if (balance < result.lowest) Object.assign(result, { lowest: balance, date: m.date, id: m.id, about });
+      if (now >= 0 && balance < 0) result.below ||= m.date;
+    }
+    if (steps.some(s => s.side === "from")) accounts.push(result);
+  }
+  return { moves, accounts };
 }
 
 /** The entry of a payment. Its time of change is fixed, so that a correction or deletion on any device is always later. */
