@@ -42,10 +42,10 @@ async function finish(tx) {
   channel?.postMessage("saved");
 }
 
-/** Saves one change together with the bookkeeping, so both succeed or neither does. */
+/** Saves one change (`put` can be several entries) together with the bookkeeping, so both succeed or neither does. */
 export async function save({ put, remove, meta }) {
   const tx = db.transaction(["entries", "meta"], "readwrite");
-  if (put) tx.objectStore("entries").put(put);
+  if (put) for (const e of [put].flat()) tx.objectStore("entries").put(e);
   if (remove) tx.objectStore("entries").delete(remove);
   tx.objectStore("meta").put(meta, "meta");
   await finish(tx);

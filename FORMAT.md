@@ -67,6 +67,23 @@ Once an account in another currency was added, `schema` is `4` and the data also
 
 When merging, the latest `modified` wins for each account and currency; rates entered on different days are all kept.
 
+## Recurring payments (schema 5)
+
+Once a recurring payment was set up, `schema` is `5` and the data also has `categories`, `investments`, `accounts`, `currencies` (all possibly
+empty) and `recurring`. It maps a key to a rule; when merging, the latest `modified` wins. A deleted rule is `{ "deleted": true, "modified" }`.
+
+- `start` (`YYYY-MM-DD`), `every` (1 to 99) and `unit` (`week`, `month` or `year`) give the planned dates. Day 31 is the last day in shorter months.
+  With `last`, a payment is planned for the last day of the month and happens on its last working day.
+- `shift`: what happens if the planned date is not a working day: `next`, `previous` or `keep`. Not working days are Saturdays and Sundays,
+  and if the main currency is EUR also 1 January, Good Friday, Easter Monday, 1 May, 25 and 26 December.
+- `since`: planned dates before it do not count. `end`: the last planned date that counts, or empty.
+- `ask`: the user confirms each payment. `paused`: nothing is due.
+- `cents`, `category`, `subcategory`, `from`, `to`, `note`: as in an entry. The accounts are in the main currency.
+
+A payment is due once its date is reached. The app then adds an entry with the `id` `r|key|planned date`, and the planned date at `00:00:00.000Z` as
+`modified`. Every device so adds the same entry, and whatever the user changes later wins. If that `id` is in `deleted`, the payment was deleted or
+skipped and is not added again. `recur.js` works out the dates, and `recurring-cases.json` has examples to test other programs with.
+
 `invest.js` works out the holdings from these records.
 
 `decrypt.mjs` opens a backup using only Node.js and `core.js`.

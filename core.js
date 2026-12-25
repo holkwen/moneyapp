@@ -330,12 +330,13 @@ export function fromAndroMoney(text) {
 }
 
 // ---- merging files from several devices ----
-// Data is { schema, currency, entries, deleted, categories, investments, accounts, currencies }, where deleted maps an entry id to the time it was deleted.
-// categories exists from schema 2 on, investments from 3, accounts and currencies from 4. Versions of the app that do not know them refuse the file instead of dropping them.
+// Data is { schema, currency, entries, deleted, categories, investments, accounts, currencies, recurring }, where deleted maps an entry id to the time it was deleted.
+// categories exists from schema 2 on, investments from 3, accounts and currencies from 4, recurring from 5. Versions of the app that do not know them refuse the file instead of dropping them.
 // Here investments (broker records) are only kept and merged by their `modified`. invest.js looks inside.
 
-export const bundle = (currency, entries, deleted, categories = {}, investments = {}, accounts = {}, currencies = {}) =>
-  Object.keys(accounts).length || Object.keys(currencies).length ? { schema: 4, currency, entries, deleted, categories, investments, accounts, currencies }
+export const bundle = (currency, entries, deleted, categories = {}, investments = {}, accounts = {}, currencies = {}, recurring = {}) =>
+  Object.keys(recurring).length ? { schema: 5, currency, entries, deleted, categories, investments, accounts, currencies, recurring }
+  : Object.keys(accounts).length || Object.keys(currencies).length ? { schema: 4, currency, entries, deleted, categories, investments, accounts, currencies }
   : Object.keys(investments).length ? { schema: 3, currency, entries, deleted, categories, investments }
   : Object.keys(categories).length ? { schema: 2, currency, entries, deleted, categories } : { schema: 1, currency, entries, deleted };
 
@@ -382,27 +383,28 @@ export function merge(a, b) {
   const entries = [...byId.values()].filter(e => !(deleted[e.id] >= e.modified));
   for (const e of entries) delete deleted[e.id];
   return bundle(currency, entries, deleted, latest(a.categories, b.categories, canonicalCategory), latest(a.investments, b.investments, canonicalRecord),
-    latest(a.accounts, b.accounts, canonicalRecord), latestCurrencies(a.currencies, b.currencies));
+    latest(a.accounts, b.accounts, canonicalRecord), latestCurrencies(a.currencies, b.currencies), latest(a.recurring, b.recurring, canonicalRecord));
 }
 
-/** How many entries, deletions, categories, broker records, accounts or currencies in `data` are missing from `file` or different there. */
+/** How many entries, deletions, categories, broker records, accounts, currencies or recurring payments in `data` are missing from `file` or different there. */
 export function differences(data, file) {
   const known = new Map(file.entries.map(e => [e.id, canonical(e)]));
   return data.entries.filter(e => known.get(e.id) !== canonical(e)).length
     + Object.keys(data.deleted).filter(id => data.deleted[id] !== file.deleted[id]).length
     + Object.entries(data.categories ?? {}).filter(([k, c]) => !file.categories?.[k] || canonicalCategory(c) !== canonicalCategory(file.categories[k])).length
-    + ["investments", "accounts", "currencies"].reduce((n, part) => n + Object.entries(data[part] ?? {}).filter(([k, r]) => !file[part]?.[k] || canonicalRecord(r) !== canonicalRecord(file[part][k])).length, 0);
+    + ["investments", "accounts", "currencies", "recurring"].reduce((n, part) => n + Object.entries(data[part] ?? {}).filter(([k, r]) => !file[part]?.[k] || canonicalRecord(r) !== canonicalRecord(file[part][k])).length, 0);
 }
 
-/** Makes `next` win over `current` in every later merge, including entries it no longer contains. Categories and broker records it does not know are kept. */
+/** Makes `next` win over `current` in every later merge, including entries and recurring payments it no longer contains. Categories and broker records it does not know are kept. */
 export function replacement(current, next) {
   if (!current.entries.length) return next;
-  const last = [current, next].flatMap(d => [...d.entries, ...Object.values(d.categories ?? {}), ...Object.values(d.investments ?? {}), ...Object.values(d.accounts ?? {}), ...Object.values(d.currencies ?? {})]).reduce((m, e) => (e.modified > m ? e.modified : m), ""), now = stamp(last);
+  const last = [current, next].flatMap(d => [...d.entries, ...Object.values(d.categories ?? {}), ...Object.values(d.investments ?? {}), ...Object.values(d.accounts ?? {}), ...Object.values(d.currencies ?? {}), ...Object.values(d.recurring ?? {})]).reduce((m, e) => (e.modified > m ? e.modified : m), ""), now = stamp(last);
   const keep = new Set(next.entries.map(e => e.id));
   const gone = [...current.entries.map(e => e.id), ...Object.keys(current.deleted)].filter(id => !keep.has(id));
   const over = name => ({ ...current[name], ...Object.fromEntries(Object.entries(next[name] ?? {}).map(([k, x]) => [k, { ...x, modified: now }])) });
   return bundle(next.currency, next.entries.map(e => ({ ...e, modified: now })), { ...next.deleted, ...Object.fromEntries(gone.map(id => [id, now])) }, over("categories"), over("investments"),
-    { ...Object.fromEntries(Object.keys(current.accounts ?? {}).map(name => [name, { currency: "", modified: now }])), ...Object.fromEntries(Object.entries(next.accounts ?? {}).map(([k, x]) => [k, { ...x, modified: now }])) }, over("currencies"));
+    { ...Object.fromEntries(Object.keys(current.accounts ?? {}).map(name => [name, { currency: "", modified: now }])), ...Object.fromEntries(Object.entries(next.accounts ?? {}).map(([k, x]) => [k, { ...x, modified: now }])) }, over("currencies"),
+    { ...Object.fromEntries(Object.keys(current.recurring ?? {}).map(k => [k, { deleted: true, modified: now }])), ...Object.fromEntries(Object.entries(next.recurring ?? {}).map(([k, x]) => [k, { ...x, modified: now }])) });
 }
 
 // ---- encrypted backups (described in FORMAT.md) ----
@@ -466,10 +468,17 @@ export async function decryptBackup(backup, { key }) {
   return data;
 }
 
+/** Whether a recurring payment has everything needed to work out its dates and entries. */
+const isRule = r => r !== null && typeof r === "object" && typeof r.modified === "string" && (r.deleted === true
+  || [r.start, r.since].every(d => /^\d{4}-\d\d-\d\d$/.test(d) && !Number.isNaN(Date.parse(d))) && /^(\d{4}-\d\d-\d\d)?$/.test(r.end)
+  && Number.isInteger(r.every) && r.every >= 1 && r.every <= 99 && ["week", "month", "year"].includes(r.unit) && ["next", "previous", "keep"].includes(r.shift)
+  && [r.last, r.ask, r.paused].every(x => typeof x === "boolean") && Number.isSafeInteger(r.cents) && r.cents > 0
+  && [r.category, r.subcategory, r.from, r.to, r.note].every(x => typeof x === "string") && !!(r.from || r.to));
+
 export function checkData(data) {
   const text = x => typeof x === "string";
-  if (data?.schema > 4) throw new Error("This file was saved by a newer version of the app. Please update this one.");
-  const ok = [1, 2, 3, 4].includes(data?.schema) && text(data.currency) && Array.isArray(data.entries)
+  if (data?.schema > 5) throw new Error("This file was saved by a newer version of the app. Please update this one.");
+  const ok = [1, 2, 3, 4, 5].includes(data?.schema) && text(data.currency) && Array.isArray(data.entries)
     && new Set(data.entries.map(e => e.id)).size === data.entries.length
     && data.entries.every(e => text(e.id) && e.id && Number.isSafeInteger(e.n) && Number.isSafeInteger(e.cents) && e.cents >= 0
       && [e.fromUnits, e.toUnits].every(u => u === undefined || Number.isSafeInteger(u) && u >= 0)
@@ -482,6 +491,7 @@ export function checkData(data) {
     && (data.schema < 4 || [data.accounts, data.currencies].every(x => x !== null && typeof x === "object")
       && Object.values(data.accounts).every(a => text(a?.currency) && text(a.modified))
       && Object.entries(data.currencies).every(([k, c]) => k && text(c?.name) && text(c.modified) && Number.isInteger(c.decimals) && c.decimals >= 0 && c.decimals <= 8
-        && c.rates !== null && typeof c.rates === "object" && Object.entries(c.rates).every(([d, r]) => /^\d{4}-\d\d-\d\d$/.test(d) && text(r) && /^\d+(\.\d+)?$/.test(r) && Number(r) > 0)));
+        && c.rates !== null && typeof c.rates === "object" && Object.entries(c.rates).every(([d, r]) => /^\d{4}-\d\d-\d\d$/.test(d) && text(r) && /^\d+(\.\d+)?$/.test(r) && Number(r) > 0)))
+    && (data.schema < 5 || (data.recurring !== null && typeof data.recurring === "object" && Object.entries(data.recurring).every(([k, r]) => k && isRule(r))));
   if (!ok) throw new Error("The backup opened, but its contents are not valid.");
 }

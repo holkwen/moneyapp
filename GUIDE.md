@@ -42,6 +42,19 @@ add it, tap it, and use **Correct balance** with **Below zero**.
 **Backup > Categories** shows what each category counts as: expense, income, refund or investment. You can change that, and hide categories
 you do not need. Under **Backup > Language**, you can switch between 18 European languages (it starts in your browser's language automatically).
 
+### Recurring payments
+
+Rent, salary, subscriptions or monthly savings need to be entered only once. Choose **Repeats** in the form for a new entry, or in an entry you already have.
+
+- **How often:** weekly, monthly, yearly, or on the last working day of the month. **Interval** 3 with **Monthly** means every quarter.
+- **On days off:** a payment planned for a weekend moves to the next or the previous working day, or keeps its date. In euros, bank holidays such as Good Friday count as days off, too.
+- **Ask me first:** for amounts that vary, such as electricity. The app shows the payment when it is due, and you confirm it, change the amount, or skip it.
+- **Accounts > Recurring payments** lists them all, and what comes in the next 31 days. Tap one to change, pause or delete it. Past entries stay as they are.
+
+Entries are added when you open the app, also those due while it was closed. Before their day, they do not count in your balances. Recurring payments work with accounts in your main currency.
+
+Update the app on **all** your devices before you set up the first one: older versions cannot open the file after that, and say so.
+
 ### Several currencies
 
 Each account can have its own currency: under **Accounts > Add an account**, choose one of the common currencies or cryptocurrencies, or **Other currency…**

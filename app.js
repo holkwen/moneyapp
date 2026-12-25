@@ -2,12 +2,13 @@ import * as core from "./core.js";
 import * as store from "./store.js";
 import * as invest from "./invest.js";
 import * as i18n from "./i18n.js";
+import * as recur from "./recur.js";
 
 const { t, f: tf } = i18n;
 
 let entries = [];
 // changes: entries changed since the last backup. tested: a backup made with this password was opened again.
-let meta = { currency: "EUR", changes: 0, lastBackup: null, key: null, tested: false, deleted: {}, file: null, remote: null, categories: {}, investments: {}, accounts: {}, currencies: {}, language: "", uiLanguage: "" };
+let meta = { currency: "EUR", changes: 0, lastBackup: null, key: null, tested: false, deleted: {}, file: null, remote: null, categories: {}, investments: {}, accounts: {}, currencies: {}, recurring: {}, language: "", uiLanguage: "" };
 const FILE = "money.moneyapp"; // the same name everywhere; devices merge into it
 let view = "add", form, search = "", limit = 100, opened = null, correcting = null, rating = null; // the account whose balance is being corrected, the currency whose rate is being changed
 
@@ -43,7 +44,7 @@ const guard = f => async (...args) => {
 
 // ---- data changes ----
 
-const data = () => core.bundle(meta.currency, entries, meta.deleted, meta.categories, meta.investments, meta.accounts, meta.currencies);
+const data = () => core.bundle(meta.currency, entries, meta.deleted, meta.categories, meta.investments, meta.accounts, meta.currencies, meta.recurring);
 
 /** The names shown for categories, worked out again only when something changed. */
 let shown = {};
@@ -85,7 +86,7 @@ const remove = entry => serial(async () => {
   changed();
 });
 async function setAll(d, change, keepForm = false) {
-  const next = { ...meta, currency: d.currency, deleted: d.deleted, categories: d.categories ?? {}, investments: d.investments ?? {}, accounts: d.accounts ?? {}, currencies: d.currencies ?? {}, ...change };
+  const next = { ...meta, currency: d.currency, deleted: d.deleted, categories: d.categories ?? {}, investments: d.investments ?? {}, accounts: d.accounts ?? {}, currencies: d.currencies ?? {}, recurring: d.recurring ?? {}, ...change };
   await store.replaceAll(d.entries, next);
   [entries, meta, form] = [d.entries, next, keepForm ? form : null];
 }
@@ -94,6 +95,33 @@ async function setMeta(change) {
   await store.save({ meta: next });
   meta = next;
 }
+/** A recurring payment that is new or changed; without one, it is deleted. */
+const withRule = (key, rule) => m => ({ recurring: { ...m.recurring, [key]: { ...(rule ?? { deleted: true }), modified: core.stamp(m.recurring[key]?.modified) } } });
+const putRule = (key, rule) => serial(async () => {
+  await setMeta({ ...withRule(key, rule)(meta), changes: meta.changes + 1 });
+  changed();
+});
+
+const duePayments = () => recur.due(meta.recurring, entries, meta.deleted, today(), meta.currency);
+const toConfirm = () => duePayments().filter(p => p.rule.ask);
+/** Adds the recurring payments that are due and need no question. Returns how many. */
+const addDue = () => serial(async () => {
+  const n = nextNumber(), fresh = duePayments().filter(p => !p.rule.ask).map((p, i) => recur.entryOf(p, n + i));
+  if (!fresh.length) return 0;
+  const next = { ...meta, changes: meta.changes + fresh.length };
+  await store.save({ put: fresh, meta: next });
+  meta = next;
+  entries = [...entries, ...fresh];
+  changed();
+  return fresh.length;
+});
+/** A skipped payment is kept like a deleted entry, so no device adds it or asks again. */
+const skipDue = id => serial(async () => {
+  if (entries.some(e => e.id === id)) return; // confirmed elsewhere in the meantime
+  await setMeta({ deleted: { ...meta.deleted, [id]: core.stamp(meta.deleted[id]) }, changes: meta.changes + 1 });
+  changed();
+});
+
 const nextNumber = () => entries.reduce((max, e) => Math.max(max, e.n), 0) + 1;
 
 // ---- entry form ----
@@ -250,10 +278,66 @@ function choice(label, name, options, allowNew = true, text = x => x) {
     allowNew && h("option", { value: "\n" }, t("＋ New…"))));
 }
 
+const REPEATS = { "": "Does not repeat", week: "Weekly", month: "Monthly", last: "Monthly, last working day", year: "Yearly" };
+const SHIFTS = { next: "Next working day", previous: "Previous working day", keep: "Keep the date" };
+const newRepeat = (kind = "month") => ({ kind, every: "1", ask: false, end: "" });
+const isDate = x => /^\d{4}-\d\d-\d\d$/.test(x) && !Number.isNaN(Date.parse(x));
+
+/** The schedule in the form, and whether what was typed is itself an entry. Payments of a new rule start after that entry. */
+function schedule(f) {
+  const now = today(), { kind, every, shift, end, ask } = f.repeat, last = kind === "last";
+  const rule = { start: f.date, every: Number(every), unit: last ? "month" : kind, last, shift: last ? "previous" : shift ?? (f.type === "income" ? "previous" : "next"),
+    since: f.date, end, ask, paused: !!f.rule?.old.paused };
+  if (f.rule) return { rule: recur.revise(f.rule.old, rule, now), entry: false };
+  const entry = !!f.original || !last && f.date <= now, after = last ? recur.firstOfNextMonth(f.date) : recur.addDays(f.date, 1);
+  if (entry) rule.since = f.original && after < now ? now : after; // an old entry does not bring back all the months since
+  return { rule, entry };
+}
+
+function scheduleProblem(f, foreign) {
+  const { every, end } = f.repeat;
+  return !/^[1-9]\d?$/.test(every.trim()) ? t("Enter an interval from 1 to 99") : !isDate(f.date) ? t("Choose a date")
+    : end && (!isDate(end) || end < f.date) ? t("The last date is before the first one")
+    : !f.original && !f.rule && f.date < recur.addDays(today(), -366) ? t("The first date can be at most a year ago")
+    : foreign ? tf("Recurring payments need accounts in {0}", meta.currency) : null;
+}
+
+/** Such as "Every 3 months, until 31/12/2027". */
+function describe(rule) {
+  const [one, many] = { week: ["Every week", "Every {0} weeks"], month: ["Every month", "Every {0} months"], year: ["Every year", "Every {0} years"] }[rule.unit];
+  return [rule.every === 1 ? t(one) : tf(many, rule.every), rule.last && t("on the last working day"), rule.end && tf("until {0}", shortDay(rule.end))].filter(Boolean).join(", ");
+}
+
+/** The fields for the schedule. Its `update` shows the dates that follow from the form. */
+function repeatFields(f, foreign) {
+  const r = f.repeat, set = name => e => { r[name] = e.target.value; update(); }, hint = h("p", { class: "quiet", id: "f-next" });
+  const options = (names, chosen) => Object.entries(names).map(([value, text]) => h("option", { value, selected: value === chosen }, t(text)));
+  function update() {
+    if (!r) return;
+    if (scheduleProblem(f, foreign)) { hint.textContent = foreign ? scheduleProblem(f, foreign) : ""; return; }
+    const { rule } = schedule(f), dates = recur.next(rule, today(), meta.currency, 2), past = f.rule ? 0 : recur.due({ x: rule }, [], {}, today(), meta.currency).length;
+    hint.textContent = [`${describe(rule)}.`, `${dates.length ? tf("Next: {0}", dates.map(day).join("; ")) : t("No more payments")}.`, past > 0 && !r.ask && tf("Entries for past dates, added now: {0}", past)].filter(Boolean).join(" ");
+  }
+  const { "": none, ...always } = REPEATS;
+  const fields = [
+    h("label", {}, h("span", {}, t("Repeats")), h("select", { id: "f-repeat", onchange: e => {
+      const kind = e.target.value;
+      f.repeat = kind ? { ...(r ?? newRepeat()), kind } : null;
+      render();
+    } }, options(f.rule ? always : REPEATS, r?.kind ?? ""))),
+    r && h("label", {}, h("span", {}, t("Interval")), h("input", { id: "f-every", inputMode: "numeric", autocomplete: "off", maxLength: 2, value: r.every, oninput: set("every") })),
+    r && r.kind !== "last" && h("label", {}, h("span", {}, t("On days off")), h("select", { id: "f-shift", onchange: set("shift") }, options(SHIFTS, r.shift ?? (f.type === "income" ? "previous" : "next")))),
+    r && h("label", {}, h("span", {}, t("Until (optional)")), h("input", { type: "date", id: "f-end", value: r.end, oninput: set("end") })),
+    r && h("label", { class: "check" }, h("span", {}, t("Ask me first")), h("input", { type: "checkbox", id: "f-ask", checked: r.ask, onchange: e => { r.ask = e.target.checked; update(); } })),
+    r && hint];
+  update();
+  return Object.assign(fields, { update });
+}
+
 function addView() {
   if (!accounts().length) return welcome();
   form ??= newForm();
-  const f = form, known = ofType(f.type);
+  const f = form, known = ofType(f.type), special = f.original || f.rule || f.due;
   const pair = String(pairOf(f));
   if (f.pair !== undefined && f.pair !== pair) Object.assign(f, { last: null, got: "", rate: "", flip: undefined });
   f.pair = pair;
@@ -266,6 +350,8 @@ function addView() {
     oninput: e => { f.got = e.target.value; f.last = f.got.trim() ? "got" : null; update(); }, onblur: () => { if (f.last !== "got") update(); },
   });
   const rate = foreign && rateField(f, a, y, () => deal(f).known, () => update()), hint = foreign && h("p", { class: "quiet", id: "f-worth" });
+  const repeat = !f.due && !(f.original && recur.isFromRule(f.original.id)) && (f.repeat || !foreign) && repeatFields(f, foreign);
+  const leave = () => { form = null; show(f.original ? "history" : "recurring"); };
   /** Shows what follows from the field that was changed, without touching that field. */
   function update() {
     saveButton.textContent = saveText();
@@ -275,18 +361,19 @@ function addView() {
     rate.suggest(d.rate);
     hint.textContent = [d.cents !== null && a && (same || b) && tf("Counts as {0}.", money(d.cents)), !f.last && !f.original && day_ && tf("Your rate of {0}. Change it if it was different.", shortDay(day_))].filter(Boolean).join(" ");
   }
-  const quick = f.original || f.type === "transfer" ? [] : mostCommon(recent(f.type).map(e => e.category + "\n" + e.subcategory))
+  const quick = special || f.type === "transfer" ? [] : mostCommon(recent(f.type).map(e => e.category + "\n" + e.subcategory))
     .filter(q => !meta.categories[q]?.hidden && !meta.categories[q.split("\n")[0]]?.hidden).slice(0, 8);
 
   update();
   return [
-    h("h1", {}, f.original ? t("Edit entry") : t("New entry")),
-    !f.original && updateCard(),
-    !f.original && backupReminder(),
+    h("h1", {}, f.original ? t("Edit entry") : f.rule ? t("Edit recurring payment") : f.due ? t("Confirm payment") : t("New entry")),
+    !special && updateCard(),
+    !special && confirmReminder(),
+    !special && backupReminder(),
     h("div", { class: "segments" }, TYPES.map(tp => h("button", {
       "aria-pressed": f.type === tp, onclick: () => {
-        const { amount, date, note, original } = f;
-        form = { ...newForm(tp), amount, date, note, original };
+        const { amount, date, note, original, repeat, rule, due } = f;
+        form = { ...newForm(tp), amount, date, note, original, repeat, rule, due };
         render();
       },
     }, t(tp[0].toUpperCase() + tp.slice(1))))),
@@ -312,10 +399,28 @@ function addView() {
       f.type !== "income" && choice(f.type === "transfer" ? t("From") : t("Account"), "from", accounts(), false, account),
       f.type !== "expense" && choice(f.type === "transfer" ? t("To") : t("Account"), "to", accounts(), false, account),
       got && h("label", {}, h("span", {}, tf("Received, {0}", b || meta.currency)), got), rate, hint,
-      h("label", {}, h("span", {}, t("Date")), h("input", { type: "date", id: "f-date", value: f.date, oninput: e => { f.date = e.target.value; update(); } })),
-      h("label", {}, h("span", {}, t("Note")), h("input", { value: f.note, id: "f-note", autocomplete: "off", oninput: e => { f.note = e.target.value; } }))),
+      h("label", {}, h("span", {}, f.rule ? t("First date") : t("Date")), h("input", { type: "date", id: "f-date", value: f.date, oninput: e => { f.date = e.target.value; update(); repeat?.update?.(); } })),
+      h("label", {}, h("span", {}, t("Note")), h("input", { value: f.note, id: "f-note", autocomplete: "off", oninput: e => { f.note = e.target.value; } })), repeat),
     saveButton,
-    f.original && h("button", { class: "wide", onclick: () => { form = null; show("history"); } }, t("Cancel")),
+    f.due && h("button", { class: "wide", id: "skip", onclick: guard(async () => {
+      if (!confirm(t("Skip this payment? It will not be added on any device."))) return;
+      await skipDue(f.due.id);
+      leave();
+      toast(t("Skipped"));
+    }) }, t("Skip")),
+    special && h("button", { class: "wide", onclick: leave }, t("Cancel")),
+    f.rule && h("button", { class: "wide", onclick: guard(async () => {
+      const { key, old } = f.rule;
+      await addDue();
+      await putRule(key, recur.revise(old, { ...old, paused: !old.paused }, today()));
+      leave();
+    }) }, f.rule.old.paused ? t("Resume") : t("Pause")),
+    f.rule && h("button", { class: "wide link bad", onclick: guard(async () => {
+      if (!confirm(t("Delete this recurring payment? Entries it already added stay."))) return;
+      await putRule(f.rule.key, null);
+      leave();
+      toast(t("Deleted"));
+    }) }, t("Delete recurring payment")),
     f.original && h("button", {
       class: "wide link bad", onclick: guard(async () => {
         const old = f.original;
@@ -334,27 +439,85 @@ async function saveForm() {
     : f.type !== "income" && !f.from || f.type !== "expense" && !f.to ? t("Choose an account")
     : f.type === "transfer" && f.from === f.to ? t("Choose two different accounts") : !/^\d{4}-\d\d-\d\d$/.test(f.date) ? t("Choose a date")
     : !d.got && (f.last === "got" || d.rate) ? t("Enter the amount received") : d.cents === null || Number.isNaN(d.cents) ? t("Enter the exchange rate")
-    : !whole(d.cents) || !whole(d.got) ? t("Enter an amount, such as 12,50") : null;
+    : !whole(d.cents) || !whole(d.got) ? t("Enter an amount, such as 12,50") : f.repeat ? scheduleProblem(f, d.foreign) : null;
   if (problem) { toast(problem); return; }
   const now = new Date(), old = f.original, category = names().categoryKey(clean(f.category)); // a typed name may already exist
   const entry = {
-    id: old?.id ?? crypto.randomUUID(), n: old?.n ?? nextNumber(), date: f.date,
+    id: old?.id ?? f.due?.id ?? crypto.randomUUID(), n: old?.n ?? nextNumber(), date: f.date,
     time: old ? old.time : f.date === today(now) ? `${pad(now.getHours())}:${pad(now.getMinutes())}` : "",
     cents: d.cents, category, subcategory: names().subcategoryKey(category, clean(f.subcategory)),
     from: f.type === "income" ? "" : f.from, to: f.type === "expense" ? "" : f.to, note: clean(f.note), modified: old?.modified ?? "",
     ...(d.a && f.type !== "income" && { fromUnits: d.sent }), ...(d.b && f.type !== "expense" && { toUnits: d.got }),
   };
+  if (f.repeat) return saveRepeat(f, entry);
   const before = meta.currencies;
   $("save").disabled = true; // a double tap must not save twice
   try { await put(entry, withRates(d.rates, f.date)); } catch (e) { $("save").disabled = false; throw e; }
   const after = meta.currencies;
   form = null;
-  if (old) show("history"); else render();
-  toast(tf("Saved {0}", moneyIn(d.sent, d.a)), t("Undo"), guard(async () => {
+  if (old) show("history"); else if (f.due && toConfirm().length) show("recurring"); else render();
+  // taking back a confirmed payment would count as skipping it, so it can only be changed or deleted
+  toast(tf("Saved {0}", moneyIn(d.sent, d.a)), !f.due && t("Undo"), guard(async () => {
     await (old ? put({ ...old, modified: entries.find(e => e.id === old.id).modified }) : remove(entry));
     if (after !== before) await serial(() => setMeta(withoutRates(d.rates, before, after)(meta)));
     render();
   }));
+}
+
+/** Saves a recurring payment, and the entry it was typed with if that is already one. */
+async function saveRepeat(f, entry) {
+  const key = f.rule?.key ?? crypto.randomUUID(), old = f.original, { cents, category, subcategory, from, to, note } = entry;
+  $("save").disabled = true;
+  try {
+    if (f.rule) await addDue(); // what was due until now still has the old amount
+    const plan = schedule(f), rule = { ...plan.rule, cents, category, subcategory, from, to, note };
+    if (f.rule && recur.needsAnswers(f.rule.old, rule) && toConfirm().some(p => p.key === key)) { toast(t("Confirm or skip what is due first")); $("save").disabled = false; return; }
+    if (plan.entry) await put(entry, withRule(key, rule)); else await putRule(key, rule);
+    const added = await addDue(), [next] = recur.next(rule, today(), meta.currency);
+    form = null;
+    show(f.rule ? "recurring" : old ? "history" : "add");
+    toast([t("Saved."), added > 0 && tf("Recurring entries added: {0}", added), next && !rule.paused && tf("Next: {0}", day(next))].filter(Boolean).join(" "), t("Undo"), guard(async () => {
+      await putRule(key, f.rule?.old ?? null);
+      if (!f.rule) for (const e of entries.filter(e => e.id.startsWith(recur.idOf(key, "")))) await remove(e);
+      if (old) await put({ ...old, modified: entries.find(e => e.id === old.id).modified }); else if (plan.entry) await remove(entry);
+      render();
+    }));
+  } catch (e) { if ($("save")) $("save").disabled = false; throw e; }
+}
+
+// ---- recurring payments ----
+
+function confirmReminder() {
+  const n = toConfirm().length;
+  return n > 0 && h("div", { class: "card warn" }, h("button", { class: "row", onclick: () => show("recurring") }, h("span", {}, tf("Recurring payments to confirm: {0}", n)), "›"));
+}
+
+function editRule(key) {
+  const old = meta.recurring[key], { cents, category, subcategory, from, to, note, start, every, unit, last, shift, end, ask } = old;
+  form = { type: typeOf(old), amount: amountText(cents, ""), date: start, category, subcategory, from, to, note, rule: { key, old }, repeat: { kind: last ? "last" : unit, every: String(every), shift: last ? undefined : shift, end, ask } };
+  show("add");
+}
+
+function confirmDue({ id, rule, date }) {
+  const { cents, category, subcategory, from, to, note } = rule;
+  form = { type: typeOf(rule), amount: amountText(cents, ""), date, category, subcategory, from, to, note, due: { id } };
+  show("add");
+}
+
+function recurringView() {
+  const now = today(), rules = Object.entries(meta.recurring).filter(([, r]) => !r.deleted), open = toConfirm(), soon = recur.upcoming(meta.recurring, entries, meta.deleted, now, meta.currency);
+  const name = r => names().subcategory(r.category, r.subcategory) || names().category(r.category);
+  const amount = r => h("span", { class: "num right" + (r.from ? "" : " good") }, (r.from && r.to ? "" : r.from ? "−" : "+") + money(r.cents));
+  const about = r => [r.from && r.to ? `${r.from} → ${r.to}` : r.from || r.to, r.note];
+  const row = (r, small, onclick) => h(onclick ? "button" : "div", { class: "row", ...(onclick && { onclick }) }, h("span", {}, name(r), h("small", {}, small.filter(Boolean).join(" · "))), amount(r));
+  const state = r => { const [next] = recur.next(r, now, meta.currency); return r.paused ? t("Paused") : next ? tf("Next: {0}", day(next)) : t("No more payments"); };
+  return [h("h1", {}, t("Recurring payments")),
+    open.length > 0 && h("div", { class: "card warn" }, h("h2", {}, t("To confirm")), open.map(p => row(p.rule, [day(p.date), ...about(p.rule)], () => confirmDue(p)))),
+    h("div", { class: "card" }, rules.length ? rules.sort(([, a], [, b]) => name(a).localeCompare(name(b))).map(([key, r]) => row(r, [describe(r), state(r), ...about(r)], () => editRule(key)))
+      : h("p", { class: "quiet" }, t("There are none yet. Rent, salary, subscriptions and savings can be entered once and then added by the app."))),
+    h("button", { class: "wide", onclick: () => { form = { ...newForm(), repeat: newRepeat() }; show("add"); } }, t("New recurring payment")),
+    soon.length > 0 && h("div", { class: "card spaced" }, h("h2", {}, t("Next 31 days")), soon.map(p => row(p.rule, [day(p.date), ...about(p.rule)])), h("p", { class: "quiet" }, t("These do not count in your balances yet."))),
+    h("button", { class: "wide", onclick: () => show("accounts") }, t("Back"))];
 }
 
 function backupReminder() {
@@ -503,6 +666,8 @@ function accountsView() {
         h("span", { class: "num" }, r ? `1 ${flip ? meta.currency : code} = ${(flip ? 1 / r.rate : r.rate).toLocaleString(undefined, { maximumSignificantDigits: 8 })} ${flip ? code : meta.currency}` : "–"), h("span", { class: "quiet", "aria-hidden": "true" }, "›"));
     }), h("p", { class: "quiet" }, t("Only you enter rates. The newest one values your balances; past entries keep the rate they were made with."))),
     wealthCard(),
+    h("div", { class: "card" }, h("button", { class: "row", onclick: () => show("recurring") }, h("span", {}, t("Recurring payments")),
+      toConfirm().length > 0 && h("span", { class: "badge" }, String(toConfirm().length)), h("span", { class: "quiet", "aria-hidden": "true" }, "›"))),
     h("div", { class: "card" }, h("h2", {}, t("This month")), row(t("Income"), tot.income), row(t("Expenses, refunds deducted"), tot.expense), row(t("Invested"), tot.investment)),
     h("div", { class: "card" }, h("h2", {}, t("Add an account")),
       h("label", {}, h("span", {}, t("Name")), name), h("label", {}, h("span", {}, t("Currency")), currency), ownRows, h("label", {}, h("span", {}, t("Balance now")), start), rateRow,
@@ -1038,6 +1203,19 @@ async function autoSync() {
   if (undisturbed() && (view !== "add" || arrived)) render();
   else navigation();
   if (arrived) toast(tf("Changes from other devices: {0}", arrived));
+  if (arrived) await showDue();
+}
+
+async function showDue() {
+  const added = await addDue();
+  if (!added) return;
+  if (undisturbed()) render(); else navigation();
+  toast(tf("Recurring entries added: {0}", added));
+}
+
+/** On opening the app and on coming back to it. What other devices added or changed is fetched first. */
+async function wake() {
+  try { await autoSync(); } finally { await showDue(); }
 }
 
 async function openBackup(file) {
@@ -1072,6 +1250,7 @@ function openedView() {
       const d = result(data());
       return setAll(d, { changes: core.differences(d, theirs), lastBackup: backup.created, key: adopt ? opened.key : meta.key, tested: adopt || meta.tested });
     });
+    await addDue();
     opened = null;
     show("accounts");
     toast(text);
@@ -1167,13 +1346,13 @@ async function watchForUpdates() {
 
 // ---- frame ----
 
-const VIEWS = { add: ["Add", addView], history: ["History", historyView], reports: ["Reports", reportsView], accounts: ["Accounts", accountsView], backup: ["Backup", backupView], about: [null, aboutView], categories: [null, categoriesView], investments: [null, investmentsView], trade: [null, tradeView] };
+const VIEWS = { add: ["Add", addView], recurring: [null, recurringView], history: ["History", historyView], reports: ["Reports", reportsView], accounts: ["Accounts", accountsView], backup: ["Backup", backupView], about: [null, aboutView], categories: [null, categoriesView], investments: [null, investmentsView], trade: [null, tradeView] };
 
 function show(name, keepOpened = false) {
   if (!keepOpened) opened = null;
   correcting = rating = null;
   if (name !== "trade") trade = null;
-  if (name !== "add" && form?.original) form = null;
+  if (name !== "add" && (form?.original || form?.rule || form?.due)) form = null;
   if (name === "reports" && view !== "history") period = openCategory = null; // coming back from the entries keeps the place
   view = name;
   render();
@@ -1195,9 +1374,9 @@ window.addEventListener("online", () => { if (meta.remote) autoSync(); });
 // the app may stay open for days: start each new day with the right date
 let shownDay = today();
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) guard(autoSync)();
+  if (!document.hidden) guard(wake)();
   if (document.hidden || shownDay === today()) return;
-  if (form && !form.original && form.date === shownDay) form.date = today();
+  if (form && !form.original && !form.rule && !form.due && form.date === shownDay) form.date = today();
   shownDay = today();
   render();
 });
@@ -1212,7 +1391,7 @@ try {
     await serial(() => {}); // reads what the other tab saved
     if (undisturbed() && !document.activeElement?.matches("input")) render(); else navigation();
   }));
-  guard(autoSync)();
+  guard(wake)();
   navigator.storage?.persist?.(); // asks the browser not to clear the data on its own
   watchForUpdates().catch(console.error);
 } catch (e) {

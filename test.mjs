@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import * as core from "./core.js";
 import * as invest from "./invest.js";
+import * as recur from "./recur.js";
 
 for (const [text, cents] of [["12,50", 1250], ["12.5", 1250], ["1.234,56", 123456], ["1,234.56", 123456], ["1.234", 123400],
   ["0,07", 7], ["19.99", 1999], ["1 500", 150000], ["$1,234.50", 123450], ["£7", 700], ["12,50 €", 1250], ["", null], ["12,345,6", null], ["1.2.3", null], ["-5", null], ["abc", null]])
@@ -52,7 +53,7 @@ assert.deepEqual([core.choices([], categories, "income"), core.choices([], categ
 const named = { ...sample, schema: 2, categories }, renamed = { ...named, categories: { ...categories, "Wages": cat("income", { "": "Pay" }, { modified: "2026-12-19T10:00:02.000Z" }) } };
 core.checkData(named);
 assert.throws(() => core.checkData({ ...named, categories: { x: cat("nonsense") } }), /not valid/);
-assert.throws(() => core.checkData({ ...named, schema: 5 }), /newer version/);
+assert.throws(() => core.checkData({ ...named, schema: 6 }), /newer version/);
 { // holdings from broker records
   const line = (type, when, more) => ({ source: "x", broker: "Broker", type, when, isin: "US0378331005", name: "Apple", shares: "0", cash: "0", text: "", original: {}, modified: "", ...more });
   const own = (type, date, more) => ({ source: "own", broker: "Broker", type, date, isin: "US0378331005", name: "Apple", shares: "0", amount: "0", tax: "0", plan: false, known: "2026-12-10T10:00:00", entered: date, modified: "", ...more });
@@ -189,6 +190,50 @@ assert.ok(core.stamp("2999-01-01T00:00:00.000Z") > "2999-01-01T00:00:00.000Z");
   // starting on a second device never undoes a change made on the first
   const edited = { ...core.STARTER, Other: { ...core.STARTER.Other, hidden: true, modified: core.stamp("") } }, first = core.bundle("USD", sample.entries, {}, edited);
   assert.ok(core.merge(first, starter).categories.Other.hidden && core.merge(starter, first).categories.Other.hidden);
+}
+
+// recurring payments: the dates, with the same cases as the desktop app
+for (const c of JSON.parse(readFileSync(new URL("./recurring-cases.json", import.meta.url), "utf8"))) {
+  const rule = { since: c.rule.start, end: "", ask: false, paused: false, ...c.rule };
+  assert.deepEqual(recur.due({ a: rule }, [], {}, c.today, c.currency).map(p => [p.planned, p.date]), c.due, c.name);
+  assert.deepEqual(recur.next(rule, c.today, c.currency, Math.max(1, c.next.length)), c.next, `${c.name}: next`);
+}
+{ // two devices, both offline
+  const rent = { start: "2026-08-01", every: 1, unit: "month", last: false, shift: "next", since: "2026-08-01", end: "", ask: false, paused: false,
+    cents: 90000, category: "Housing", subcategory: "", from: "Bank", to: "", note: "", modified: "2026-07-20T10:00:00.000Z" };
+  const base = core.bundle("EUR", sample.entries, {}, {}, {}, {}, {}, { rent });
+  core.checkData(base);
+  assert.equal(base.schema, 5);
+  assert.ok(!("recurring" in core.bundle("EUR", sample.entries, {}, {}, {}, { A: {} })), "files without rules stay as they were");
+  const add = (d, today, n) => ({ ...d, entries: [...d.entries, ...recur.due(d.recurring, d.entries, d.deleted, today, "EUR").map((p, i) => recur.entryOf(p, n + i))] });
+  const a = add(base, "2026-09-02", 7), b = add(base, "2026-09-05", 20), rents = d => d.entries.filter(e => recur.isFromRule(e.id)), both = (x, y) => { const m = core.merge(x, y); core.checkData(m); assert.deepEqual(rents(m).map(e => e.id).sort(), rents(core.merge(y, x)).map(e => e.id).sort()); return m; };
+  assert.deepEqual(rents(a).map(e => e.date), ["2026-08-03", "2026-09-01"]);
+  assert.equal(rents(both(a, b)).length, 2, "one entry for each payment");
+  const id = recur.idOf("rent", "2026-08-01"), fixed = { ...a, entries: a.entries.map(e => (e.id === id ? { ...e, cents: 91000, modified: "2026-08-04T10:00:00.000Z" } : e)) };
+  assert.equal(both(fixed, b).entries.find(e => e.id === id).cents, 91000, "a correction survives");
+  const gone = { ...a, entries: a.entries.filter(e => e.id !== id), deleted: { [id]: "2026-08-04T10:00:00.000Z" } };
+  assert.equal(rents(both(gone, b)).length, 1, "a deletion survives");
+  assert.deepEqual(recur.due(gone.recurring, gone.entries, gone.deleted, "2026-09-02", "EUR"), [], "and is not added again");
+  const early = recur.entryOf({ id: "r|x|2027-08-01", rule: rent, planned: "2027-08-01", date: "2027-07-30" }, 1);
+  assert.ok(core.stamp(early.modified) > early.modified, "a change before the planned date wins, too");
+  // changing a rule
+  const now = "2026-09-20", dearer = recur.revise(rent, { ...rent, cents: 95000 }, now), later = recur.revise(rent, { ...rent, start: "2026-08-10" }, now);
+  assert.deepEqual([dearer.since, later.since, recur.revise({ ...rent, paused: true }, rent, now).since, recur.revise(rent, { ...rent, paused: true }, now).since], ["2026-08-01", now, now, "2026-08-01"]);
+  const over = { ...rent, end: "2026-08-31" };
+  assert.deepEqual([recur.revise(over, { ...over, end: "" }, now).since, recur.revise(over, { ...over, cents: 1 }, now).since, recur.revise(rent, { ...rent, end: "2026-12-31" }, now).since], [now, "2026-08-01", "2026-08-01"], "going on after the end adds nothing for the time between");
+  assert.deepEqual([[rent, dearer], [rent, later], [{ ...rent, ask: true }, rent], [rent, { ...rent, ask: true }]].map(([a, b]) => recur.needsAnswers(a, b)), [false, true, true, false]);
+  assert.deepEqual(recur.due({ rent: later }, a.entries, {}, "2026-10-15", "EUR").map(p => p.date), ["2026-10-12"], "no past payments with a new schedule");
+  assert.deepEqual(recur.upcoming({ rent }, a.entries, {}, "2026-09-02", "EUR").map(p => p.date), ["2026-10-01"]);
+  assert.deepEqual([...core.balances(a.entries)], [...core.balances(core.merge(a, base).entries)], "what is to come does not count");
+  // merging and replacing rules
+  const changed = { ...base, recurring: { rent: { ...dearer, modified: "2026-09-20T10:00:00.000Z" } } }, ended = { ...base, recurring: { rent: { deleted: true, modified: "2026-09-21T10:00:00.000Z" } } };
+  assert.equal(both(base, changed).recurring.rent.cents, 95000);
+  assert.ok(both(ended, changed).recurring.rent.deleted);
+  assert.equal(core.differences(changed, base), 1);
+  assert.ok(core.merge(core.replacement(changed, sample), changed).recurring.rent.deleted, "an older file without the rule ends it");
+  assert.equal(core.merge(core.replacement(ended, changed), ended).recurring.rent.cents, 95000);
+  for (const bad of [{ every: 0 }, { every: 1.5 }, { unit: "day" }, { shift: "" }, { start: "2026-13-01" }, { cents: 0 }, { from: "" }, { ask: 1 }, { end: undefined }])
+    assert.throws(() => core.checkData({ ...base, recurring: { rent: { ...rent, ...bad } } }), /not valid/, JSON.stringify(bad));
 }
 
 const [csv, out, password, groupsOf = "{}"] = process.argv.slice(2);

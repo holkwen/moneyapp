@@ -60,6 +60,7 @@ Setup is described in [`sync/README.md`](sync/README.md).
 - Expenses, income and transfers with categories, accounts and notes
 - Monthly and yearly reports: income, expenses, savings, and spending by category
 - Correcting an account's balance without counting it as income or an expense (tap the account)
+- Recurring payments such as rent, salary and subscriptions, added by the app when they are due
 - Search, editing and undo
 - Merging of changes from several devices, keeping the latest version of each entry
 - Accounts in other currencies, cryptocurrencies or anything else you count, and transfers between them at the rate you enter
@@ -76,6 +77,7 @@ Plain JavaScript without a build step. Node.js is only needed to run it locally,
 |---|---|
 | `core.js` | Rules, import, encryption and merging |
 | `invest.js` | Holdings worked out from broker records |
+| `recur.js`, `recurring-cases.json` | Dates of recurring payments, and test cases shared with the desktop app |
 | `store.js` | Storage in the browser |
 | `app.js` | User interface and sync |
 | `i18n.js`, `locales/*.json` | UI translations (18 languages) |
