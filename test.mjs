@@ -53,7 +53,7 @@ assert.deepEqual([core.choices([], categories, "income"), core.choices([], categ
 const named = { ...sample, schema: 2, categories }, renamed = { ...named, categories: { ...categories, "Wages": cat("income", { "": "Pay" }, { modified: "2026-12-19T10:00:02.000Z" }) } };
 core.checkData(named);
 assert.throws(() => core.checkData({ ...named, categories: { x: cat("nonsense") } }), /not valid/);
-assert.throws(() => core.checkData({ ...named, schema: 6 }), /newer version/);
+assert.throws(() => core.checkData({ ...named, schema: 7 }), /newer version/);
 { // holdings from broker records
   const line = (type, when, more) => ({ source: "x", broker: "Broker", type, when, isin: "US0378331005", name: "Apple", shares: "0", cash: "0", text: "", original: {}, modified: "", ...more });
   const own = (type, date, more) => ({ source: "own", broker: "Broker", type, date, isin: "US0378331005", name: "Apple", shares: "0", amount: "0", tax: "0", plan: false, known: "2026-12-10T10:00:00", entered: date, modified: "", ...more });
@@ -237,6 +237,11 @@ for (const c of JSON.parse(readFileSync(new URL("./outlook-cases.json", import.m
   assert.deepEqual(recur.due({ rent: later }, a.entries, {}, "2026-10-15", "EUR").map(p => p.date), ["2026-10-12"], "no past payments with a new schedule");
   assert.deepEqual(recur.outlook({ rent }, a.entries, {}, {}, "2026-09-02", "EUR").moves.map(p => p.date), ["2026-10-01"]);
   assert.deepEqual([...core.balances(a.entries)], [...core.balances(core.merge(a, base).entries)], "what is to come does not count");
+  // paying all that is owed: older versions refuse the file, and turning it off leaves nothing behind
+  const card = { ...rent, from: "Bank", to: "Card", ask: true, owed: true, cents: 0 }, cards = core.bundle("EUR", sample.entries, {}, {}, {}, {}, {}, { card });
+  core.checkData(cards); assert.equal(cards.schema, 6); assert.equal(core.merge(base, cards).schema, 6);
+  assert.ok(!("owed" in recur.revise(card, { ...rent, to: "Card" }, now)) && recur.revise(card, { ...card, paused: true }, now).owed);
+  for (const bad of [{ cents: 5 }, { ask: false }, { from: "" }, { to: "" }, { owed: 1 }]) assert.throws(() => core.checkData({ ...cards, recurring: { card: { ...card, ...bad } } }), /not valid/, JSON.stringify(bad));
   // merging and replacing rules
   const changed = { ...base, recurring: { rent: { ...dearer, modified: "2026-09-20T10:00:00.000Z" } } }, ended = { ...base, recurring: { rent: { deleted: true, modified: "2026-09-21T10:00:00.000Z" } } };
   assert.equal(both(base, changed).recurring.rent.cents, 95000);

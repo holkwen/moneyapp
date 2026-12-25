@@ -331,11 +331,11 @@ export function fromAndroMoney(text) {
 
 // ---- merging files from several devices ----
 // Data is { schema, currency, entries, deleted, categories, investments, accounts, currencies, recurring }, where deleted maps an entry id to the time it was deleted.
-// categories exists from schema 2 on, investments from 3, accounts and currencies from 4, recurring from 5. Versions of the app that do not know them refuse the file instead of dropping them.
+// categories exists from schema 2 on, investments from 3, accounts and currencies from 4, recurring from 5, payments of all that is owed from 6. Versions of the app that do not know them refuse the file instead of dropping them.
 // Here investments (broker records) are only kept and merged by their `modified`. invest.js looks inside.
 
 export const bundle = (currency, entries, deleted, categories = {}, investments = {}, accounts = {}, currencies = {}, recurring = {}) =>
-  Object.keys(recurring).length ? { schema: 5, currency, entries, deleted, categories, investments, accounts, currencies, recurring }
+  Object.keys(recurring).length ? { schema: Object.values(recurring).some(r => r.owed) ? 6 : 5, currency, entries, deleted, categories, investments, accounts, currencies, recurring }
   : Object.keys(accounts).length || Object.keys(currencies).length ? { schema: 4, currency, entries, deleted, categories, investments, accounts, currencies }
   : Object.keys(investments).length ? { schema: 3, currency, entries, deleted, categories, investments }
   : Object.keys(categories).length ? { schema: 2, currency, entries, deleted, categories } : { schema: 1, currency, entries, deleted };
@@ -472,13 +472,13 @@ export async function decryptBackup(backup, { key }) {
 const isRule = r => r !== null && typeof r === "object" && typeof r.modified === "string" && (r.deleted === true
   || [r.start, r.since].every(d => /^\d{4}-\d\d-\d\d$/.test(d) && !Number.isNaN(Date.parse(d))) && /^(\d{4}-\d\d-\d\d)?$/.test(r.end)
   && Number.isInteger(r.every) && r.every >= 1 && r.every <= 99 && ["week", "month", "year"].includes(r.unit) && ["next", "previous", "keep"].includes(r.shift)
-  && [r.last, r.ask, r.paused].every(x => typeof x === "boolean") && Number.isSafeInteger(r.cents) && r.cents > 0
+  && [r.last, r.ask, r.paused].every(x => typeof x === "boolean") && (r.owed ? r.owed === true && r.cents === 0 && r.ask && !!r.from && !!r.to : Number.isSafeInteger(r.cents) && r.cents > 0)
   && [r.category, r.subcategory, r.from, r.to, r.note].every(x => typeof x === "string") && !!(r.from || r.to));
 
 export function checkData(data) {
   const text = x => typeof x === "string";
-  if (data?.schema > 5) throw new Error("This file was saved by a newer version of the app. Please update this one.");
-  const ok = [1, 2, 3, 4, 5].includes(data?.schema) && text(data.currency) && Array.isArray(data.entries)
+  if (data?.schema > 6) throw new Error("This file was saved by a newer version of the app. Please update this one.");
+  const ok = [1, 2, 3, 4, 5, 6].includes(data?.schema) && text(data.currency) && Array.isArray(data.entries)
     && new Set(data.entries.map(e => e.id)).size === data.entries.length
     && data.entries.every(e => text(e.id) && e.id && Number.isSafeInteger(e.n) && Number.isSafeInteger(e.cents) && e.cents >= 0
       && [e.fromUnits, e.toUnits].every(u => u === undefined || Number.isSafeInteger(u) && u >= 0)

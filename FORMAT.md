@@ -79,6 +79,9 @@ empty) and `recurring`. It maps a key to a rule; when merging, the latest `modif
 - `since`: planned dates before it do not count. `end`: the last planned date that counts, or empty.
 - `ask`: the user confirms each payment. `paused`: nothing is due.
 - `cents`, `category`, `subcategory`, `from`, `to`, `note`: as in an entry. The accounts are in the main currency.
+- `owed` (schema 6, only if `true`): a transfer of all that the account `to` owes, such as the monthly payment of a credit card. `cents` is 0 and `ask` is
+  `true`. The amount offered is what the account is below zero at the end of the payment's day, less what was transferred to it since. If that is
+  nothing, nothing is asked. `schema` is `6` while there is such a rule.
 
 A payment is due once its date is reached. The app then adds an entry with the `id` `r|key|planned date`, and the planned date at `00:00:00.000Z` as
 `modified`. Every device so adds the same entry, and whatever the user changes later wins. If that `id` is in `deleted`, the payment was deleted or

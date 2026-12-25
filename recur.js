@@ -1,6 +1,6 @@
 // Recurring payments: works out the dates of a rule and what is due. No browser UI here, so Node can test it.
 // A rule: { start, every, unit: "week" | "month" | "year", last, shift: "next" | "previous" | "keep", since, end, ask, paused,
-//   cents, category, subcategory, from, to, note, modified }, or { deleted: true, modified }. FORMAT.md describes it.
+//   cents, owed, category, subcategory, from, to, note, modified }, or { deleted: true, modified }. FORMAT.md describes it.
 // Every payment has a planned date, which only depends on the schedule, and the date on which it happens, which skips closed days.
 // Desktop: Recurring.cs has the same rules, and recurring-cases.json tests both.
 
@@ -74,6 +74,33 @@ export function due(recurring, entries, deleted, today, currency) {
   return found.sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : a.id < b.id ? -1 : 1));
 }
 
+/** What leaves an account comes first on a day, then transfers, last of them those that pay what is owed, then income. */
+const rank = ({ from, to, owed }) => (!to ? 0 : !from ? 3 : owed ? 2 : 1);
+
+/** What an account owes at the end of a day, such as a credit card. What was transferred to it since, up to today, is already paid. */
+export function owed(account, date, entries, today, money) {
+  let units = 0;
+  for (const e of entries) {
+    const counts = e.opening || e.date <= date;
+    if (e.from === account && counts) units += unitsOf(e, "from", money);
+    if (e.to === account && (counts || e.from && e.date <= today)) units -= unitsOf(e, "to", money);
+  }
+  return Math.max(0, units);
+}
+
+/** Due payments with their amounts: those that pay what is owed get it from the entries and the payments before them, and are left out if it is nothing. */
+export function priced(payments, entries, today, money) {
+  if (!payments.some(p => p.rule.owed)) return payments;
+  const known = [...entries], result = [];
+  for (const p of [...payments].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : rank(a.rule) - rank(b.rule)))) {
+    const { from, to } = p.rule, cents = p.rule.owed ? owed(to, p.date, known, today, money) : p.rule.cents;
+    if (!cents) continue;
+    known.push({ date: p.date, from, to, cents });
+    result.push({ ...p, rule: { ...p.rule, cents } });
+  }
+  return result;
+}
+
 /** The next dates after a day. */
 export function next(rule, after, currency, count = 1) {
   const dates = [], from = addDays(after, -SPARE);
@@ -89,15 +116,17 @@ export function next(rule, after, currency, count = 1) {
  * What still waits for an answer counts today. On the same day, money leaves an account before any arrives, so the lowest balance is the worst case.
  * moves: { id, key, date, open, about, item, fromAfter, toAfter }, where item is the rule or entry, `about` means that the amount may differ, and
  * the balances after it are in units of each account. accounts, only those that pay something: { account, now, lowest, date, id, about, below };
- * date and id say what leads to the lowest balance (empty if it is today's), below is the first day under zero, unless it is so already.
+ * date and id say what leads to the lowest balance (empty if it is today's), below is the first day under zero, unless it is so already or the
+ * account is one that is paid off regularly, such as a credit card.
  * Desktop: Outlook.cs has the same rules, and outlook-cases.json tests both.
  */
 export function outlook(recurring, entries, deleted, money, today, currency, days = 31) {
-  const until = addDays(today, days), later = e => !e.opening && e.date > today, order = ({ item }) => (!item.to ? 0 : item.from ? 1 : 2);
+  const until = addDays(today, days), later = e => !e.opening && e.date > today;
+  const cards = new Set(Object.values(recurring).filter(r => !r.deleted && r.owed).map(r => r.to));
   const moves = [
-    ...due(recurring, entries, deleted, until, currency).map(p => ({ id: p.id, key: p.key, date: p.date > today ? p.date : today, open: p.date <= today, about: p.rule.ask, item: p.rule })),
+    ...priced(due(recurring, entries, deleted, until, currency), entries, today, money).map(p => ({ id: p.id, key: p.key, date: p.date > today ? p.date : today, open: p.date <= today, about: p.rule.ask, item: p.rule })),
     ...entries.filter(e => later(e) && e.date <= until).map(e => ({ id: e.id, key: "", date: e.date, open: false, about: false, item: e })),
-  ].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : order(a) - order(b) || (a.id < b.id ? -1 : 1)));
+  ].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : rank(a.item) - rank(b.item) || (a.id < b.id ? -1 : 1)));
   const start = balances(entries.filter(e => !later(e)), money), accounts = [];
   for (const account of [...new Set(moves.flatMap(m => [m.item.from, m.item.to]))].filter(Boolean).sort()) {
     const now = start.get(account) ?? 0, result = { account, now, lowest: now, date: "", id: "", about: false, below: "" };
@@ -109,7 +138,7 @@ export function outlook(recurring, entries, deleted, money, today, currency, day
       m[side + "After"] = balance;
       about ||= m.about;
       if (balance < result.lowest) Object.assign(result, { lowest: balance, date: m.date, id: m.id, about });
-      if (now >= 0 && balance < 0) result.below ||= m.date;
+      if (now >= 0 && balance < 0 && !cards.has(account)) result.below ||= m.date;
     }
     if (steps.some(s => s.side === "from")) accounts.push(result);
   }
@@ -124,7 +153,7 @@ export const entryOf = ({ id, rule, planned, date }, n) => ({
 export const sameSchedule = (a, b) => ["start", "every", "unit", "last"].every(k => a[k] === b[k]);
 
 /** A changed rule. With another schedule, after a pause or after its end, it counts from today on, so that no past payments appear. */
-export const revise = (old, rule, today) => {
+export const revise = ({ owed, ...old }, rule, today) => {
   const same = sameSchedule(old, rule) && !(old.paused && !rule.paused) && !(old.end && old.end < today && rule.end !== old.end);
   return { ...old, ...rule, since: same ? old.since : today };
 };

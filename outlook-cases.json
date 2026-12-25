@@ -32,5 +32,20 @@
   { "name": "skipped and paused payments do not count", "today": "2027-01-10", "deleted": ["r|a|2027-01-15"],
     "entries": [{ "id": "o", "opening": true, "date": "", "cents": 10000, "to": "Giro" }],
     "rules": { "a": { "start": "2027-01-15", "cents": 20000, "from": "Giro" }, "b": { "start": "2027-01-16", "cents": 20000, "from": "Giro", "paused": true } },
-    "moves": [], "accounts": [] }
+    "moves": [], "accounts": [] },
+  { "name": "a card takes what it owes, with the known payments until then", "today": "2027-01-10",
+    "entries": [{ "id": "o", "opening": true, "date": "", "cents": 100000, "to": "Giro" }, { "id": "c", "opening": true, "date": "", "cents": 30000, "from": "Card" }],
+    "rules": { "card": { "start": "2027-01-31", "cents": 0, "from": "Giro", "to": "Card", "ask": true, "owed": true }, "rent": { "start": "2027-01-15", "cents": 80000, "from": "Giro" }, "tv": { "start": "2027-01-31", "cents": 1500, "from": "Card" } },
+    "moves": [["r|rent|2027-01-15", "2027-01-15", 20000, null], ["r|tv|2027-01-31", "2027-01-31", -31500, null], ["r|card|2027-01-31", "2027-01-31", -11500, 0]],
+    "accounts": [["Card", -30000, -31500, "2027-01-31", "r|tv|2027-01-31", false, null], ["Giro", 100000, -11500, "2027-01-31", "r|card|2027-01-31", true, "2027-01-31"]] },
+  { "name": "a card payment waiting for an answer leaves out later purchases and what was paid since", "today": "2027-02-05",
+    "entries": [{ "id": "o", "opening": true, "date": "", "cents": 100000, "to": "Giro" }, { "id": "c", "opening": true, "date": "", "cents": 20000, "from": "Card" }, { "id": "part", "date": "2027-02-02", "cents": 8000, "from": "Giro", "to": "Card" }, { "id": "new", "date": "2027-02-03", "cents": 5000, "from": "Card" }],
+    "rules": { "card": { "start": "2027-01-31", "cents": 0, "from": "Giro", "to": "Card", "ask": true, "owed": true } },
+    "moves": [["r|card|2027-01-31", "2027-02-05", 80000, -5000], ["r|card|2027-02-28", "2027-02-28", 75000, 0]],
+    "accounts": [["Giro", 92000, 75000, "2027-02-28", "r|card|2027-02-28", true, null]] },
+  { "name": "nothing is paid if nothing is owed, and a card may go below zero", "today": "2027-01-10",
+    "entries": [{ "id": "o", "opening": true, "date": "", "cents": 10000, "to": "Giro" }, { "id": "c", "opening": true, "date": "", "cents": 0, "to": "Card" }],
+    "rules": { "card": { "start": "2027-01-15", "cents": 0, "from": "Giro", "to": "Card", "ask": true, "owed": true }, "tv": { "start": "2027-01-20", "cents": 1500, "from": "Card" } },
+    "moves": [["r|tv|2027-01-20", "2027-01-20", -1500, null]],
+    "accounts": [["Card", 0, -1500, "2027-01-20", "r|tv|2027-01-20", false, null]] }
 ]
