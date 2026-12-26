@@ -67,6 +67,24 @@ assert.throws(() => core.checkData({ ...named, schema: 7 }), /newer version/);
   const entries = [{ date: "2026-12-01", cents: 100000, from: "Giro", to: "My broker" }, { date: "2026-12-12", cents: 5000, from: "Giro", to: "My broker" }], w = invest.wealth(invest.portfolio(base), entries, new Map([["Giro", 20000], ["My broker", 105000]]));
   assert.deepEqual([w.total, w.other], [200 + 600 + 600 + 50, 200], "later deposits count");
   assert.equal(invest.portfolio({}), null);
+  const examples = JSON.parse(readFileSync(new URL("invested-cases.json", import.meta.url), "utf8"));
+  const moved = c => invest.portfolio(Object.fromEntries(c.moves.map(([date, type, cash], i) => [`x|${i}`, line(type, `${date}T10:00:00`, { isin: type === "Transfer" ? "" : "US0378331005", cash: String(cash), shares: type === "Buy" ? "1" : type === "Sell" ? "-1" : "0" })])));
+  for (const c of examples.income) {
+    const list = [{ opening: true, date: "", cents: 0, from: "", to: "My Broker" }, ...c.entries.map(([date, amount, to]) => ({ date, cents: Math.round(amount * 100), from: "", to, category: "Income", subcategory: "Yield" }))];
+    const x = invest.income(moved(c), list, () => "income", { dividends: "Dividends", interest: "Interest", investments: "Investments" });
+    assert.equal(x.reduce((s, e) => s + e.cents, 0), Math.round(c.missing * 100), c.name);
+    if (c.name === "nothing entered") assert.deepEqual(x.map(e => `${e.category}/${e.subcategory}`), ["Investments/Dividends", "Investments/Interest"]);
+    if (c.name.startsWith("a month")) assert.deepEqual(x.map(e => `${e.category}/${e.subcategory}`), ["Investments/Interest"]);
+  }
+  // the user's own category is used, whatever its language
+  for (const [category, subcategory, want] of [["Доход", "Проценты", "Доход/Проценты"], ["zinsen", "", "zinsen/"], ["Проценты", "Bank", "Проценты/"], ["Einkommen", "Rente", "Investments/Interest"]])
+    assert.deepEqual(invest.income(moved(examples.income[0]), [{ date: "2025-01-01", cents: 100, from: "", to: "Giro", category, subcategory }], () => "income", { dividends: "Dividends", interest: "Interest", investments: "Investments" }).map(e => `${e.category}/${e.subcategory}`), ["Investments/Dividends", want]);
+  for (const c of examples.cases) {
+    const p = moved(c);
+    const list = [{ opening: true, date: "", cents: 0, from: "", to: "My Broker" }, { opening: true, date: "", cents: 0, from: "", to: "Giro" }, ...c.entries.map(([date, amount, from, to], n) => ({ n, date, cents: amount * 100, from, to }))];
+    const x = invest.invested(p, list, e => (e.to ? "transfer" : "investment"));
+    assert.deepEqual([x.own.map(e => e.n).sort(), invest.investedIn(x, "2026")], [c.own, c.invested * 100], c.name);
+  }
   assert.deepEqual(["US0378331005", "US0378331006", "x"].map(invest.isIsin), [true, false, false]);
   assert.deepEqual(["1,5", "10", "1.000,5", "0", "x"].map(invest.parseShares), ["1.5", "10", null, null, null]);
 }

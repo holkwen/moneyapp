@@ -1,6 +1,6 @@
 // Keeps a copy of the app's files so it works offline. It never sees your entries.
 // Change VERSION whenever any file changes, or phones will keep the old one.
-const VERSION = "money-27";
+const VERSION = "money-28";
 const FILES = [
   "./", "app.css", "app.js", "core.js", "i18n.js", "invest.js", "recur.js", "store.js", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png",
   "locales/cs.json", "locales/da.json", "locales/de.json", "locales/el.json", "locales/es.json", "locales/fi.json", "locales/fr.json", "locales/hu.json",

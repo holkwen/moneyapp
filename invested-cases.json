@@ -1,0 +1,23 @@
+{
+ "about": "Which investment entries still count next to the brokers' purchases. Accounts: Giro, and My Broker, which belongs to Broker. moves: date, type, cash. entries: date, amount, from, to; without `to` they are investments. own: the numbers of the entries that count.",
+ "cases": [
+  { "name": "a savings plan is counted once", "moves": [["2026-03-16", "Transfer", 100], ["2026-03-20", "Buy", -100]], "entries": [["2026-03-16", 100, "Giro", ""]], "own": [], "invested": 100 },
+  { "name": "a plan the export does not have yet counts as entered", "moves": [["2026-03-16", "Transfer", 100], ["2026-03-20", "Buy", -100]], "entries": [["2026-03-16", 100, "Giro", ""], ["2026-04-16", 100, "Giro", ""]], "own": [1], "invested": 200 },
+  { "name": "a transfer to the broker and what was bought with it", "moves": [["2026-03-02", "Transfer", 500], ["2026-03-05", "Buy", -480]], "entries": [["2026-03-02", 500, "Giro", "My Broker"]], "own": [], "invested": 480 },
+  { "name": "a pension with the same amount as a transfer still counts", "moves": [["2026-03-02", "Transfer", 200], ["2026-03-05", "Buy", -200]], "entries": [["2026-03-02", 200, "Giro", "My Broker"], ["2026-03-03", 200, "Giro", ""]], "own": [1], "invested": 400 },
+  { "name": "a purchase entered as paid from the account at the broker", "moves": [["2026-03-02", "Transfer", 500], ["2026-03-05", "Buy", -480]], "entries": [["2026-03-02", 500, "Giro", "My Broker"], ["2026-03-05", 480, "My Broker", ""]], "own": [], "invested": 480 },
+  { "name": "one payment entered in two parts", "moves": [["2026-03-16", "Transfer", 150], ["2026-03-20", "Buy", -100], ["2026-03-20", "Buy", -50]], "entries": [["2026-03-17", 100, "Giro", ""], ["2026-03-17", 50, "Giro", ""]], "own": [], "invested": 150 },
+  { "name": "two payments entered as one", "moves": [["2026-03-16", "Transfer", 100], ["2026-03-16", "Transfer", 50], ["2026-03-20", "Buy", -150]], "entries": [["2026-03-16", 150, "Giro", ""]], "own": [], "invested": 150 },
+  { "name": "too far apart", "moves": [["2026-03-01", "Transfer", 100], ["2026-03-02", "Buy", -100]], "entries": [["2026-03-20", 100, "Giro", ""]], "own": [0], "invested": 200 },
+  { "name": "a sale, and dividends do not count", "moves": [["2026-03-01", "Transfer", 300], ["2026-03-02", "Buy", -300], ["2026-03-10", "Sell", 350], ["2026-03-11", "Dividend", 5]], "entries": [], "own": [], "invested": -50 }
+ ],
+ "aboutIncome": "Which dividends and interest of the brokers are not among the entries, all of them income: date, amount, to. missing: their sum.",
+ "income": [
+  { "name": "nothing entered", "moves": [["2026-03-10", "Dividend", 12.5], ["2026-03-31", "Interest", 3.2]], "entries": [], "missing": 15.7 },
+  { "name": "interest entered, dividends not", "moves": [["2026-03-10", "Dividend", 12.5], ["2026-03-31", "Interest", 3.2]], "entries": [["2026-04-01", 3.2, "My Broker"]], "missing": 12.5 },
+  { "name": "a month entered as one sum", "moves": [["2026-03-10", "Dividend", 12.5], ["2026-03-20", "Dividend", 7.5], ["2026-03-31", "Interest", 3.2]], "entries": [["2026-03-31", 20, "My Broker"]], "missing": 3.2 },
+  { "name": "a dividend entered on another account", "moves": [["2026-03-10", "Dividend", 12.5]], "entries": [["2026-03-11", 12.5, "Giro"]], "missing": 0 },
+  { "name": "other income is not a dividend", "moves": [["2026-03-10", "Dividend", 12.5]], "entries": [["2026-03-25", 12.5, "Giro"], ["2026-03-10", 3000, "Giro"]], "missing": 12.5 },
+  { "name": "purchases and sales are no income", "moves": [["2026-03-01", "Transfer", 300], ["2026-03-02", "Buy", -300], ["2026-03-10", "Sell", 350]], "entries": [], "missing": 0 }
+ ]
+}

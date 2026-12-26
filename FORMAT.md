@@ -87,6 +87,7 @@ A payment is due once its date is reached. The app then adds an entry with the `
 `modified`. Every device so adds the same entry, and whatever the user changes later wins. If that `id` is in `deleted`, the payment was deleted or
 skipped and is not added again. `recur.js` works out the dates, and `recurring-cases.json` has examples to test other programs with.
 
-`invest.js` works out the holdings from these records.
+`invest.js` works out the holdings from these records. It also says what was invested: purchases less sales, and the investment entries that are not
+about the same money; and which dividends and interest were not entered. `invested-cases.json` has examples to test other programs with.
 
 `decrypt.mjs` opens a backup using only Node.js and `core.js`.

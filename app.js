@@ -615,13 +615,13 @@ function reportsView() {
   const dates = entries.filter(e => !e.opening).map(e => e.date), current = now.slice(0, period.length);
   const first = dates.reduce((a, b) => (b < a ? b : a), now).slice(0, period.length), last = dates.reduce((a, b) => (b > a ? b : a), now).slice(0, period.length);
   const go = p => { period = p; openCategory = null; render(); };
-  const t_ = core.totals(entries, period, meta.categories), saved = t_.income - t_.expense;
+  const counted = [...entries, ...brokerIncome()], t_ = core.totals(counted, period, meta.categories), saved = t_.income - t_.expense, put = investedIn(period);
   const row = (name, cents, cls = "", note) => h("div", { class: "row" }, h("span", {}, name, note && h("small", {}, note)), h("span", { class: "num " + cls }, money(cents)));
 
   // twelve columns ending with the chosen month, or the months of the chosen year; a tap opens that month
   const end = yearly ? period + "-12" : period;
   const months = Array.from({ length: 12 }, (_, i) => core.shift(end, i - 11)).map(m => {
-    const x = core.totals(entries, m, meta.categories);
+    const x = core.totals(counted, m, meta.categories);
     return { m, cents: topic === "saved" ? x.income - x.expense : x[topic] };
   });
   // money lost in a month hangs below the line
@@ -635,11 +635,13 @@ function reportsView() {
     h("small", {}, new Date(m + "-15T12:00").toLocaleDateString(undefined, { month: "narrow" })))));
   const known = months.filter(x => x.m >= first.slice(0, 4) && x.m < now.slice(0, 7) && x.cents), average = known.reduce((s, x) => s + x.cents, 0) / (known.length || 1);
 
-  const income = topic === "income", groups = topic === "saved" ? [] : core.spending(entries, period, undefined, meta.categories, income), most = Math.max(1, groups[0]?.cents ?? 0);
+  const income = topic === "income", groups = topic === "saved" ? [] : core.spending(counted, period, undefined, meta.categories, income), most = Math.max(1, groups[0]?.cents ?? 0);
   const label = (g, inner) => (inner ? names().subcategory(openCategory, g.name) : names().category(g.name));
   const bar = (g, inner) => h("button", {
     class: "bar" + (inner ? " inner" : ""), "aria-expanded": !inner && g.name === openCategory ? "true" : "false",
     onclick: () => {
+      const here = e => e.date.startsWith(period) && e.category === openCategory && e.subcategory === g.name;
+      if (inner && counted.some(here) && !entries.some(e => !e.opening && here(e))) return show("investments"); // only the broker data has it
       if (inner) { search = [period, names().category(openCategory), label(g, true)].join(" ").trim(); limit = 100; return show("history"); }
       openCategory = openCategory === g.name ? null : g.name;
       render();
@@ -653,12 +655,12 @@ function reportsView() {
     h("div", { class: "stepper" }, h("button", { "aria-label": t("Earlier"), disabled: period <= first, onclick: () => go(core.shift(period, -1)) }, "‹"),
       h("b", {}, periodName(period)), h("button", { "aria-label": t("Later"), disabled: period >= (last > current ? last : current), onclick: () => go(core.shift(period, 1)) }, "›")),
     h("div", { class: "card" }, row(t("Income"), t_.income), row(t("Expenses, refunds deducted"), t_.expense),
-      row(t("Saved"), saved, saved < 0 ? "bad" : "good", t_.income > 0 && saved > 0 ? tf("{0} % of income", Math.round(saved / t_.income * 100)) : saved < 0 && period === now.slice(0, 7) && t("The month is not over yet")), t_.investment > 0 && row(t("of which invested"), t_.investment)),
+      row(t("Saved"), saved, saved < 0 ? "bad" : "good", t_.income > 0 && saved > 0 ? tf("{0} % of income", Math.round(saved / t_.income * 100)) : saved < 0 && period === now.slice(0, 7) && t("The month is not over yet")), put !== 0 && row(t("Invested"), put, "", portfolio() && t("Purchases less sales"))),
     h("div", { class: "segments", id: "topics" }, Object.entries(TOPICS).map(([k, lbl]) => h("button", { "aria-pressed": topic === k, onclick: () => { topic = k; openCategory = null; render(); } }, t(lbl)))),
     h("div", { class: "card" }, h("h2", {}, yearly ? tf("{0} by month in {1}", t(TOPICS[topic]), period) : tf("{0}, last 12 months", t(TOPICS[topic]))), chart,
       known.length > 1 && h("p", { class: "quiet" }, tf("Average of complete months: {0}. Tap a month to open it.", whole(average)))),
     topic !== "saved" && h("div", { class: "card" }, h("h2", {}, tf("{0} by category", t(TOPICS[topic]))),
-      groups.length ? groups.map(g => [bar(g), g.name === openCategory && core.spending(entries, period, g.name, meta.categories, income).map(s => bar(s, true))]).flat(2) : h("p", { class: "quiet" }, income ? t("No income in this period.") : t("No expenses in this period.")))];
+      groups.length ? groups.map(g => [bar(g), g.name === openCategory && core.spending(counted, period, g.name, meta.categories, income).map(s => bar(s, true))]).flat(2) : h("p", { class: "quiet" }, income ? t("No income in this period.") : t("No expenses in this period.")))];
 }
 
 // ---- accounts ----
@@ -667,7 +669,7 @@ function accountsView() {
   const values = core.worth(entries, meta), all = [...core.balances(entries, meta)].sort((a, b) => values.get(b[0]) - values.get(a[0]));
   const used = [...new Set(all.map(([n]) => codeOf(n)).filter(Boolean))].sort();
   const { moves, end, expected } = outlook(), ahead = moves.length > 0 || Object.values(meta.recurring).some(r => !r.deleted); // otherwise nothing is known to come
-  const month = today().slice(0, 7), tot = core.totals(entries, month, meta.categories);
+  const month = today().slice(0, 7), tot = core.totals([...entries, ...brokerIncome()], month, meta.categories);
   const row = (name, cents, strong) => h("div", { class: "row" }, h(strong ? "b" : "span", {}, name), h(strong ? "b" : "span", { class: "num" + (cents < 0 ? " bad" : "") }, money(cents)));
   if (!all.length) return welcome();
   if (correcting && all.some(([n]) => n === correcting)) return correctView(correcting, all.find(([n]) => n === correcting)[1]);
@@ -705,7 +707,7 @@ function accountsView() {
       return h("button", { class: "row", onclick: () => { rating = code; render(); $("view").scrollTop = 0; } }, h("span", {}, currencyName(code), r && h("small", {}, shortDay(r.date))),
         h("span", { class: "num" }, r ? `1 ${flip ? meta.currency : code} = ${(flip ? 1 / r.rate : r.rate).toLocaleString(undefined, { maximumSignificantDigits: 8 })} ${flip ? code : meta.currency}` : "–"), h("span", { class: "quiet", "aria-hidden": "true" }, "›"));
     }), h("p", { class: "quiet" }, t("Only you enter rates. The newest one values your balances; past entries keep the rate they were made with."))),
-    h("div", { class: "card" }, h("h2", {}, t("This month")), row(t("Income"), tot.income), row(t("Expenses, refunds deducted"), tot.expense), row(t("Invested"), tot.investment)),
+    h("div", { class: "card" }, h("h2", {}, t("This month")), row(t("Income"), tot.income), row(t("Expenses, refunds deducted"), tot.expense), row(t("Invested"), investedIn(month))),
     h("div", { class: "card" }, h("h2", {}, t("Add an account")),
       h("label", {}, h("span", {}, t("Name")), name), h("label", {}, h("span", {}, t("Currency")), currency), ownRows, h("label", {}, h("span", {}, t("Balance now")), start), rateRow,
       h("button", {
@@ -847,6 +849,10 @@ function correctView(account, balance) {
 let trade = null; // the trade form
 let held = {}; // worked out again only when the records changed
 const portfolio = () => (held.from === meta.investments ? held : (held = { from: meta.investments, value: invest.portfolio(meta.investments) })).value;
+/** Dividends and interest that only the broker data has. They count as income. */
+const brokerIncome = () => invest.income(portfolio(), entries, e => core.kindOf(e, meta.categories), { dividends: t("Dividends"), interest: t("Interest"), investments: t("Investments") });
+/** Cents invested in a period such as "2026-12", also at the brokers. */
+const investedIn = prefix => invest.investedIn(invest.invested(portfolio(), entries, e => core.kindOf(e, meta.categories)), prefix);
 const amountOf = value => money(Math.round(value * 100));
 const sharesText = n => n.toLocaleString(undefined, { maximumFractionDigits: 6 });
 const shortDay = date => new Date(date.slice(0, 10) + "T12:00").toLocaleDateString(undefined, { day: "2-digit", month: "2-digit", year: "numeric" });

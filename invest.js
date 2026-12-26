@@ -140,6 +140,88 @@ export function wealth(p, entries, balances) {
   return { brokers, other, total: other + sum(brokers, b => b.total) };
 }
 
+const PLAN_DAYS = 14; // a savings plan is collected first and buys later, and an entry may have either day
+
+/**
+ * What was invested: `trades` are purchases (sales are negative) from the broker data, `own` the investment entries that are not about the same
+ * money. `kind` says what an entry counts as. MoneyAppDesktop\Investing.cs uses the same rules.
+ */
+export function invested(p, entries, kind) {
+  const byDate = entries.filter(e => !e.opening).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)), own = byDate.filter(e => kind(e) === "investment");
+  if (!p) return { trades: [], own };
+  const names = [...new Set(entries.flatMap(e => [e.from, e.to]).filter(Boolean))], of = new Map(); // account: its brokers
+  for (const b of Object.keys(p.last)) { const a = accountFor(b, names); if (a) of.set(a, [...(of.get(a) ?? []), b]); }
+  const paidIn = p.moves.filter(m => m.type === "Transfer" && m.cash > 0), bought = p.moves.filter(m => m.type === "Buy");
+  const same = (a, b) => Math.abs(a - b) <= 0.0201, apart = (a, b) => Math.abs(days(a) - days(b));
+  const nearest = (list, date) => list.filter(x => apart(x.date, date) <= PLAN_DAYS).reduce((a, x) => (a && apart(a.date, date) <= apart(x.date, date) ? a : x), null);
+  const remove = (list, gone) => { for (const x of gone) list.splice(list.indexOf(x), 1); return gone.length > 0; };
+  const take = (moves, e, brokers) => { const m = nearest(moves.filter(m => same(Math.abs(m.cash), e.cents / 100) && (!brokers || brokers.includes(m.broker))), e.date); return remove(moves, m ? [m] : []); };
+  const groups = (list, key, amount) => [...new Set(list.map(key))].map(k => { const items = list.filter(x => key(x) === k); return { date: items[0].date, items, sum: sum(items, amount) }; });
+
+  // money that the user entered as a transfer to the broker explains a payment there, so no investment entry can be about it
+  for (const e of byDate) if (e.from && of.has(e.to)) take(paidIn, e, of.get(e.to));
+  // entered as paid from the account at the broker: the purchase itself. From another account: the payment to the broker, as for savings plans
+  const left = own.filter(e => !(of.has(e.from) ? take(bought, e, of.get(e.from)) : take(paidIn, e)));
+  // one payment entered in several parts, or several payments entered as one
+  const outside = () => left.filter(e => !of.has(e.from));
+  for (const m of [...paidIn]) {
+    const parts = nearest(groups(outside(), e => e.date, e => e.cents / 100).filter(g => same(g.sum, m.cash)), m.date);
+    if (parts) { remove(paidIn, [m]); remove(left, parts.items); }
+  }
+  for (const e of outside()) {
+    const several = nearest(groups(paidIn, m => `${m.broker}|${m.date}`, m => m.cash).filter(g => same(g.sum, e.cents / 100)), e.date);
+    if (several) { remove(paidIn, several.items); remove(left, [e]); }
+  }
+  return { trades: p.moves.filter(m => m.type === "Buy" || m.type === "Sell").map(m => ({ date: m.date, broker: m.broker, amount: -m.cash })), own: left };
+}
+
+// Names the user may have given these categories, in any language. The Dutch "Rente" is left out: in German it is a pension.
+const INTEREST_WORDS = "Interest|Zinsen|Проценты|Процент|Intérêts|Intereses|Interessi|Juros|Odsetki|Відсотки|Úroky|Ränta|Räntor|Renter|Korko|Korot|Dobândă|Dobânzi|Kamat|Kamatok|Τόκοι|Faiz";
+const DIVIDEND_WORDS = "Dividends|Dividend|Dividenden|Dividende|Дивиденды|Дивиденд|Dividendes|Dividendos|Dividendo|Dividendi|Dividenda|Dividendy|Дивіденди|Дивіденд|Dywidendy|Dywidenda|Utdelning|Utdelningar|Udbytte|Udbytter|Utbytte|Utbytter|Osinko|Osingot|Osztalék|Osztalékok|Μέρισμα|Μερίσματα|Temettü|Temettüler";
+
+/**
+ * Dividends and interest at the brokers, after tax, that the user did not enter, in the form of entries. They get the category of those that were
+ * entered. `names` are the words for { dividends, interest, investments }. MoneyAppDesktop\Investing.cs uses the same rules.
+ */
+export function income(p, entries, kind, names) {
+  if (!p) return [];
+  const accounts = [...new Set(entries.flatMap(e => [e.from, e.to]).filter(Boolean))], of = new Map(); // account: its brokers
+  for (const b of Object.keys(p.last)) { const a = accountFor(b, accounts); if (a) of.set(a, [...(of.get(a) ?? []), b]); }
+  let left = p.moves.filter(m => (m.type === "Dividend" || m.type === "Interest") && m.cash);
+  const entered = entries.filter(e => !e.opening && kind(e) === "income").sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)), found = [];
+  const same = (cash, e) => Math.abs(cash - e.cents / 100) <= 0.0201, apart = (m, e) => Math.abs(days(m.date) - days(e.date));
+  const take = (e, within, brokers) => {
+    const m = left.filter(x => same(x.cash, e) && apart(x, e) <= within && (!brokers || brokers.includes(x.broker))).reduce((a, x) => (a && apart(a, e) <= apart(x, e) ? a : x), null);
+    if (m) { left = left.filter(x => x !== m); found.push([m.type, e]); }
+    return !!m;
+  };
+  const open = entered.filter(e => of.has(e.to) && !take(e, PLAN_DAYS, of.get(e.to)));
+  for (const e of entered) if (!of.has(e.to)) take(e, 5); // paid out to another account
+  // everything of a month entered as one sum
+  for (const e of open) for (const types of [["Dividend"], ["Interest"], ["Dividend", "Interest"]]) {
+    const month = left.filter(m => types.includes(m.type) && of.get(e.to).includes(m.broker) && m.date.slice(0, 7) === e.date.slice(0, 7));
+    if (month.length < 2 || !same(sum(month, m => m.cash), e)) continue;
+    if (types.length === 1) found.push([types[0], e]);
+    left = left.filter(m => !month.includes(m));
+    break;
+  }
+  const usual = list => {
+    const n = new Map();
+    for (const e of list) { const k = JSON.stringify([e.category, e.subcategory]); n.set(k, (n.get(k) ?? 0) + 1); }
+    return n.size ? JSON.parse([...n].reduce((a, x) => (x[1] > a[1] ? x : a))[0]) : null;
+  };
+  const place = (type, name, words) => {
+    const all = [...words.split("|"), name].map(w => w.toLowerCase()), named = s => all.includes((s ?? "").trim().toLowerCase());
+    return usual(found.filter(f => f[0] === type).map(f => f[1])) ?? usual(entered.filter(e => named(e.subcategory) || (!e.subcategory && named(e.category)))) 
+      ?? usual(entered.filter(e => named(e.category)).map(e => ({ ...e, subcategory: "" }))) ?? [names.investments, name];
+  };
+  const places = { Dividend: place("Dividend", names.dividends, DIVIDEND_WORDS), Interest: place("Interest", names.interest, INTEREST_WORDS) };
+  return left.map(m => ({ date: m.date, time: "", cents: Math.sign(m.cash) * Math.round(Math.abs(m.cash) * 100), category: places[m.type][0], subcategory: places[m.type][1], from: "", to: "", note: m.name, broker: m.broker }));
+}
+
+/** Cents invested on dates starting with the prefix. */
+export const investedIn = (x, prefix) => Math.round(sum(x.trades.filter(t => t.date.startsWith(prefix)), t => t.amount) * 100) + sum(x.own.filter(e => e.date.startsWith(prefix)), e => e.cents);
+
 /** Savings plans that were active lately, with the next purchase. */
 export function plansDue(p) {
   const latest = new Map();
